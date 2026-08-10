@@ -1,0 +1,486 @@
+package handlers
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/lib/pq"
+
+	"github.com/CyanStudiosDesign/Go-Backend/internal/db"
+	"github.com/CyanStudiosDesign/Go-Backend/internal/httpx"
+)
+
+type CreateTableRequest struct {
+	Name    string      `json:"name"`
+	Columns []db.Column `json:"columns"`
+}
+
+type AddColumnsRequest struct {
+	Name    string      `json:"name"`
+	Type    string      `json:"type"`
+	Columns []db.Column `json:"columns"`
+}
+
+type RelationshipRequest struct {
+	Column          string `json:"column"`
+	ReferenceTable  string `json:"reference_table"`
+	ReferenceColumn string `json:"reference_column"`
+}
+
+func HealthHandler(
+	w http.ResponseWriter,
+	_ *http.Request,
+) {
+	if err := db.Ping(); err != nil {
+		httpx.WriteError(
+			w,
+			http.StatusInternalServerError,
+			"database is not connected",
+		)
+		return
+	}
+
+	httpx.WriteJSON(
+		w,
+		http.StatusOK,
+		map[string]string{
+			"status":   "ok",
+			"database": "connected",
+		},
+	)
+}
+
+func GetTablesHandler(
+	w http.ResponseWriter,
+	_ *http.Request,
+) {
+	tables, err := db.GetTables()
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+
+	httpx.WriteJSON(w, http.StatusOK, tables)
+}
+
+func CreateTableHandler(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	var request CreateTableRequest
+
+	if !httpx.ReadJSON(w, r, &request) {
+		return
+	}
+
+	if request.Name == "" || len(request.Columns) == 0 {
+		httpx.WriteError(
+			w,
+			http.StatusBadRequest,
+			"table name and at least one column are required",
+		)
+		return
+	}
+
+	if err := db.CreateTable(request.Name, request.Columns); err != nil {
+		handleError(w, err)
+		return
+	}
+
+	httpx.WriteJSON(
+		w,
+		http.StatusCreated,
+		map[string]any{
+			"message": "table created",
+			"name":    request.Name,
+		},
+	)
+}
+
+func DeleteTableHandler(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	name := r.PathValue("name")
+
+	if err := db.DropTable(name); err != nil {
+		handleError(w, err)
+		return
+	}
+
+	httpx.WriteJSON(
+		w,
+		http.StatusOK,
+		map[string]string{
+			"message": "table deleted",
+			"name":    name,
+		},
+	)
+}
+
+func GetColumnsHandler(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	columns, err := db.GetColumns(r.PathValue("name"))
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+
+	httpx.WriteJSON(w, http.StatusOK, columns)
+}
+
+func AddColumnsHandler(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	var request AddColumnsRequest
+
+	if !httpx.ReadJSON(w, r, &request) {
+		return
+	}
+
+	// This also accepts one column as:
+	// {"name":"email","type":"TEXT"}
+	if len(request.Columns) == 0 && request.Name != "" {
+		request.Columns = []db.Column{
+			{
+				Name: request.Name,
+				Type: request.Type,
+			},
+		}
+	}
+
+	if err := db.AddColumns(
+		r.PathValue("name"),
+		request.Columns,
+	); err != nil {
+		handleError(w, err)
+		return
+	}
+
+	httpx.WriteJSON(
+		w,
+		http.StatusCreated,
+		map[string]any{
+			"message": "columns added",
+			"columns": request.Columns,
+		},
+	)
+}
+
+func UpdateColumnHandler(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	var column db.Column
+
+	if !httpx.ReadJSON(w, r, &column) {
+		return
+	}
+
+	if column.Name == "" && column.Type == "" {
+		httpx.WriteError(
+			w,
+			http.StatusBadRequest,
+			"new column name or type is required",
+		)
+		return
+	}
+
+	err := db.UpdateColumn(
+		r.PathValue("name"),
+		r.PathValue("column"),
+		column,
+	)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+
+	httpx.WriteJSON(
+		w,
+		http.StatusOK,
+		map[string]string{
+			"message": "column updated",
+		},
+	)
+}
+
+func CreateRelationshipHandler(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	var request RelationshipRequest
+
+	if !httpx.ReadJSON(w, r, &request) {
+		return
+	}
+
+	if request.Column == "" ||
+		request.ReferenceTable == "" ||
+		request.ReferenceColumn == "" {
+		httpx.WriteError(
+			w,
+			http.StatusBadRequest,
+			"all relationship fields are required",
+		)
+		return
+	}
+
+	err := db.AddForeignKey(
+		r.PathValue("name"),
+		request.Column,
+		request.ReferenceTable,
+		request.ReferenceColumn,
+	)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+
+	httpx.WriteJSON(
+		w,
+		http.StatusCreated,
+		map[string]string{
+			"message": "relationship created",
+		},
+	)
+}
+
+func GetRowsHandler(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	rows, err := db.GetRows(r.PathValue("collection"))
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+
+	httpx.WriteJSON(w, http.StatusOK, rows)
+}
+
+func GetRowHandler(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	id, ok := requestID(w, r)
+	if !ok {
+		return
+	}
+
+	row, err := db.GetRowByID(
+		r.PathValue("collection"),
+		id,
+	)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+
+	httpx.WriteJSON(w, http.StatusOK, row)
+}
+
+func AddRowHandler(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	values := make(map[string]any)
+
+	if !httpx.ReadJSON(w, r, &values) {
+		return
+	}
+
+	id, err := db.AddRow(
+		r.PathValue("collection"),
+		values,
+	)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+
+	httpx.WriteJSON(
+		w,
+		http.StatusCreated,
+		map[string]any{
+			"message": "row created",
+			"id":      id,
+		},
+	)
+}
+
+func UpdateRowHandler(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	id, ok := requestID(w, r)
+	if !ok {
+		return
+	}
+
+	values := make(map[string]any)
+
+	if !httpx.ReadJSON(w, r, &values) {
+		return
+	}
+
+	err := db.UpdateRow(
+		r.PathValue("collection"),
+		id,
+		values,
+	)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+
+	httpx.WriteJSON(
+		w,
+		http.StatusOK,
+		map[string]any{
+			"message": "row updated",
+			"id":      id,
+		},
+	)
+}
+
+func DeleteRowHandler(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	id, ok := requestID(w, r)
+	if !ok {
+		return
+	}
+
+	err := db.DeleteRow(
+		r.PathValue("collection"),
+		id,
+	)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+
+	httpx.WriteJSON(
+		w,
+		http.StatusOK,
+		map[string]any{
+			"message": "row deleted",
+			"id":      id,
+		},
+	)
+}
+
+func requestID(
+	w http.ResponseWriter,
+	r *http.Request,
+) (int, bool) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+
+	if err != nil || id < 1 {
+		httpx.WriteError(
+			w,
+			http.StatusBadRequest,
+			"id must be a positive number",
+		)
+		return 0, false
+	}
+
+	return id, true
+}
+
+func handleError(
+	w http.ResponseWriter,
+	err error,
+) {
+	if errors.Is(err, db.ErrInvalid) {
+		httpx.WriteError(
+			w,
+			http.StatusBadRequest,
+			err.Error(),
+		)
+		return
+	}
+
+	if errors.Is(err, db.ErrNotFound) {
+		httpx.WriteError(
+			w,
+			http.StatusNotFound,
+			"table, column, or row not found",
+		)
+		return
+	}
+
+	var pqError *pq.Error
+
+	if errors.As(err, &pqError) {
+		switch pqError.Code {
+		case "22P02", "23502":
+			httpx.WriteError(
+				w,
+				http.StatusBadRequest,
+				"value does not match the column type",
+			)
+
+		case "42P01", "42703":
+			httpx.WriteError(
+				w,
+				http.StatusNotFound,
+				"table or column not found",
+			)
+
+		case "42P07",
+			"42701",
+			"42710",
+			"42830",
+			"23505",
+			"23503":
+			httpx.WriteError(
+				w,
+				http.StatusConflict,
+				"database conflict",
+			)
+
+		default:
+			httpx.WriteError(
+				w,
+				http.StatusInternalServerError,
+				"database operation failed",
+			)
+		}
+
+		return
+	}
+
+	httpx.WriteError(
+		w,
+		http.StatusInternalServerError,
+		"unexpected server error",
+	)
+}
+
+// Routes registers every schema-management and generic CRUD route on mux.
+// Health is intentionally excluded so callers can decide whether it needs
+// auth (it doesn't, in cmd/server).
+func Routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /tables", GetTablesHandler)
+	mux.HandleFunc("POST /tables", CreateTableHandler)
+	mux.HandleFunc("DELETE /tables/{name}", DeleteTableHandler)
+
+	mux.HandleFunc("GET /tables/{name}/columns", GetColumnsHandler)
+	mux.HandleFunc("POST /tables/{name}/columns", AddColumnsHandler)
+	mux.HandleFunc("PATCH /tables/{name}/columns/{column}", UpdateColumnHandler)
+
+	mux.HandleFunc("POST /tables/{name}/relationships", CreateRelationshipHandler)
+
+	mux.HandleFunc("GET /api/{collection}", GetRowsHandler)
+	mux.HandleFunc("POST /api/{collection}", AddRowHandler)
+	mux.HandleFunc("GET /api/{collection}/{id}", GetRowHandler)
+	mux.HandleFunc("PATCH /api/{collection}/{id}", UpdateRowHandler)
+	mux.HandleFunc("DELETE /api/{collection}/{id}", DeleteRowHandler)
+}

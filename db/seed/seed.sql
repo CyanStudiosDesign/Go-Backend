@@ -1,0 +1,2 @@
+-- Applied only when cmd/setup is run with --seed. Empty by default; add
+-- INSERT statements here for local development fixtures.

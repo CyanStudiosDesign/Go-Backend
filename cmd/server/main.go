@@ -1,0 +1,112 @@
+// cmd/server is the daily-use entrypoint: it runs the same bootstrap as
+// cmd/setup (idempotent — no separate setup step is required) and then
+// serves the schema-management, generic CRUD, and auth APIs.
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/CyanStudiosDesign/Go-Backend/internal/auth"
+	"github.com/CyanStudiosDesign/Go-Backend/internal/bootstrap"
+	"github.com/CyanStudiosDesign/Go-Backend/internal/config"
+	"github.com/CyanStudiosDesign/Go-Backend/internal/db"
+	"github.com/CyanStudiosDesign/Go-Backend/internal/handlers"
+)
+
+func main() {
+	cfg, err := config.Load(nil)
+	if err != nil {
+		log.Fatal("config: ", err)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	log.Printf("bootstrapping (mode=%s)...", cfg.Mode)
+
+	result, err := bootstrap.Ensure(ctx, cfg)
+	if err != nil {
+		log.Fatal("bootstrap: ", err)
+	}
+	defer db.Close()
+
+	if result.Cluster != nil {
+		defer func() {
+			if err := result.Cluster.Stop(); err != nil {
+				log.Println("stopping embedded postgres:", err)
+			}
+		}()
+	}
+
+	authSvc := auth.New(db.DB())
+
+	protected := http.NewServeMux()
+	handlers.Routes(protected)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", handlers.HealthHandler)
+	authSvc.Routes(mux)
+	mux.Handle("/", authSvc.RequireAuth(protected))
+
+	addr := ":" + strconv.Itoa(cfg.HTTPPort)
+
+	srv := &http.Server{
+		Addr:    addr,
+		Handler: cors(cfg.AllowedOrigins, mux),
+	}
+
+	serveErr := make(chan error, 1)
+	go func() {
+		log.Printf("API running at http://localhost%s", addr)
+		serveErr <- srv.ListenAndServe()
+	}()
+
+	select {
+	case err := <-serveErr:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatal("server: ", err)
+		}
+	case <-ctx.Done():
+		log.Println("shutting down...")
+
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			log.Println("server shutdown:", err)
+		}
+	}
+}
+
+func cors(allowedOrigins []string, next http.Handler) http.Handler {
+	allowed := make(map[string]bool, len(allowedOrigins))
+	for _, origin := range allowedOrigins {
+		allowed[origin] = true
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+
+		if allowed[origin] {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+		}
+
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
