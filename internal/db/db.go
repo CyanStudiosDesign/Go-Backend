@@ -38,9 +38,12 @@ var allowedTypes = map[string]bool{
 // and are hidden from the schema-management and generic CRUD APIs so, e.g.,
 // password hashes and session tokens can never be read through /api/*.
 var internalTables = map[string]bool{
-	"schema_migrations": true,
-	"admin_users":       true,
-	"sessions":          true,
+	"schema_migrations":   true,
+	"admin_users":         true,
+	"sessions":            true,
+	"auth_collections":    true,
+	"collection_sessions": true,
+	"collection_rules":    true,
 }
 
 func isInternalTable(name string) bool {
@@ -152,12 +155,31 @@ func DropTable(tableName string) error {
 	if err := validateIdentifier(tableName); err != nil {
 		return err
 	}
+	if isInternalTable(tableName) {
+		return ErrNotFound
+	}
 
-	_, err := db.Exec(
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec("DELETE FROM collection_sessions WHERE table_name = $1", tableName); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM collection_rules WHERE table_name = $1", tableName); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM auth_collections WHERE table_name = $1", tableName); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(
 		"DROP TABLE " + tableSQL(tableName) + " CASCADE",
-	)
-
-	return err
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func GetColumns(tableName string) ([]Column, error) {
@@ -459,6 +481,77 @@ func GetRowByID(
 	}
 
 	return result[0], nil
+}
+
+// GetRowByColumn returns the single row whose column equals value.
+func GetRowByColumn(
+	tableName string,
+	column string,
+	value any,
+) (map[string]any, error) {
+	if err := validateIdentifier(tableName); err != nil {
+		return nil, err
+	}
+
+	if err := validateIdentifier(column); err != nil {
+		return nil, err
+	}
+
+	if isInternalTable(tableName) {
+		return nil, ErrNotFound
+	}
+
+	query := "SELECT * FROM " +
+		tableSQL(tableName) +
+		" WHERE " + quote(column) + " = $1"
+
+	rows, err := db.Query(query, value)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result, err := scanRows(rows)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(result) == 0 {
+		return nil, ErrNotFound
+	}
+
+	return result[0], nil
+}
+
+// GetRowsWhere returns rows whose column equals value, ordered by id.
+func GetRowsWhere(
+	tableName string,
+	column string,
+	value any,
+) ([]map[string]any, error) {
+	if err := validateIdentifier(tableName); err != nil {
+		return nil, err
+	}
+
+	if err := validateIdentifier(column); err != nil {
+		return nil, err
+	}
+
+	if isInternalTable(tableName) {
+		return nil, ErrNotFound
+	}
+
+	query := "SELECT * FROM " +
+		tableSQL(tableName) +
+		" WHERE " + quote(column) + " = $1 ORDER BY id"
+
+	rows, err := db.Query(query, value)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	return scanRows(rows)
 }
 
 func UpdateRow(

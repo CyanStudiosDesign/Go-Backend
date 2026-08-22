@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Mode string
@@ -36,6 +37,8 @@ type Config struct {
 
 	HTTPPort       int
 	AllowedOrigins []string
+	JWTSecret      string
+	JWTTTL         time.Duration
 
 	Embedded    EmbeddedConfig
 	ExternalDSN string
@@ -44,7 +47,8 @@ type Config struct {
 // credentials is persisted alongside the embedded cluster so a randomly
 // generated password survives across process restarts.
 type credentials struct {
-	Password string `json:"password"`
+	Password  string `json:"password,omitempty"`
+	JWTSecret string `json:"jwt_secret,omitempty"`
 }
 
 // Load parses configuration from flags and environment variables. Callers
@@ -66,6 +70,8 @@ func Load(fs *flag.FlagSet) (*Config, error) {
 	externalDSN := fs.String("external-dsn", os.Getenv("GB_EXTERNAL_DSN"), "Postgres connection string to use when --mode=external")
 	httpPort := fs.String("port", envOrDefault("GB_PORT", "8080"), "HTTP port for the API server")
 	allowedOrigins := fs.String("allowed-origins", envOrDefault("GB_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"), "comma-separated list of origins allowed by CORS")
+	jwtSecret := fs.String("jwt-secret", os.Getenv("GB_JWT_SECRET"), "secret used to sign collection access tokens (auto-generated and persisted if omitted)")
+	jwtTTL := fs.String("jwt-ttl", envOrDefault("GB_JWT_TTL", "24h"), "lifetime of collection access tokens")
 
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		return nil, err
@@ -87,6 +93,25 @@ func Load(fs *flag.FlagSet) (*Config, error) {
 	}
 	cfg.HTTPPort = port
 
+	ttl, err := time.ParseDuration(*jwtTTL)
+	if err != nil || ttl <= 0 {
+		return nil, fmt.Errorf("invalid --jwt-ttl %q: must be a positive duration", *jwtTTL)
+	}
+	cfg.JWTTTL = ttl
+
+	absDataDir, err := filepath.Abs(*dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolving data dir: %w", err)
+	}
+
+	cfg.JWTSecret = *jwtSecret
+	if cfg.JWTSecret == "" {
+		cfg.JWTSecret, err = resolveJWTSecret(absDataDir)
+		if err != nil {
+			return nil, fmt.Errorf("resolving JWT secret: %w", err)
+		}
+	}
+
 	if cfg.Mode == ModeExternal {
 		if cfg.ExternalDSN == "" {
 			return nil, fmt.Errorf("--external-dsn (or GB_EXTERNAL_DSN) is required when --mode=external")
@@ -95,11 +120,6 @@ func Load(fs *flag.FlagSet) (*Config, error) {
 	}
 
 	// Embedded mode from here on.
-	absDataDir, err := filepath.Abs(*dataDir)
-	if err != nil {
-		return nil, fmt.Errorf("resolving data dir: %w", err)
-	}
-
 	pgPortNum, err := strconv.Atoi(*pgPort)
 	if err != nil {
 		return nil, fmt.Errorf("invalid --pg-port %q: %w", *pgPort, err)
@@ -130,42 +150,79 @@ func Load(fs *flag.FlagSet) (*Config, error) {
 // db/runtime/), otherwise generates and persists a random one. This keeps
 // setup fully automatic without hardcoding a secret in source.
 func resolvePassword(dataDir string) (string, error) {
-	runtimeDir := filepath.Join(dataDir, "runtime")
-	credsPath := filepath.Join(runtimeDir, "credentials.json")
-
-	if data, err := os.ReadFile(credsPath); err == nil {
-		var creds credentials
-		if err := json.Unmarshal(data, &creds); err != nil {
-			return "", fmt.Errorf("parsing %s: %w", credsPath, err)
-		}
-
-		if creds.Password != "" {
-			return creds.Password, nil
-		}
-	} else if !os.IsNotExist(err) {
-		return "", err
-	}
-
-	if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
-		return "", err
-	}
-
-	buf := make([]byte, 24)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	password := base64.RawURLEncoding.EncodeToString(buf)
-
-	encoded, err := json.Marshal(credentials{Password: password})
+	creds, err := readCredentials(dataDir)
 	if err != nil {
 		return "", err
 	}
-
-	if err := os.WriteFile(credsPath, encoded, 0o600); err != nil {
-		return "", err
+	if creds.Password != "" {
+		return creds.Password, nil
 	}
 
-	return password, nil
+	creds.Password, err = randomSecret(24)
+	if err != nil {
+		return "", err
+	}
+	if err := writeCredentials(dataDir, creds); err != nil {
+		return "", err
+	}
+	return creds.Password, nil
+}
+
+func resolveJWTSecret(dataDir string) (string, error) {
+	creds, err := readCredentials(dataDir)
+	if err != nil {
+		return "", err
+	}
+	if creds.JWTSecret != "" {
+		return creds.JWTSecret, nil
+	}
+
+	creds.JWTSecret, err = randomSecret(32)
+	if err != nil {
+		return "", err
+	}
+	if err := writeCredentials(dataDir, creds); err != nil {
+		return "", err
+	}
+	return creds.JWTSecret, nil
+}
+
+func readCredentials(dataDir string) (credentials, error) {
+	credsPath := filepath.Join(dataDir, "runtime", "credentials.json")
+	data, err := os.ReadFile(credsPath)
+	if os.IsNotExist(err) {
+		return credentials{}, nil
+	}
+	if err != nil {
+		return credentials{}, err
+	}
+
+	var creds credentials
+	if err := json.Unmarshal(data, &creds); err != nil {
+		return credentials{}, fmt.Errorf("parsing %s: %w", credsPath, err)
+	}
+	return creds, nil
+}
+
+func writeCredentials(dataDir string, creds credentials) error {
+	runtimeDir := filepath.Join(dataDir, "runtime")
+	if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
+		return err
+	}
+
+	encoded, err := json.Marshal(creds)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(runtimeDir, "credentials.json"), encoded, 0o600)
+}
+
+func randomSecret(size int) (string, error) {
+	buf := make([]byte, size)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
 
 // defaultDataDir anchors to this source file's location (baked in at build

@@ -15,6 +15,7 @@ import (
 
 	"github.com/CyanStudiosDesign/Go-Backend/internal/auth"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/bootstrap"
+	"github.com/CyanStudiosDesign/Go-Backend/internal/collectionauth"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/config"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/db"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/handlers"
@@ -46,14 +47,20 @@ func main() {
 	}
 
 	authSvc := auth.New(db.DB())
+	if err := collectionauth.Configure(cfg.JWTSecret, cfg.JWTTTL); err != nil {
+		log.Fatal("collection auth: ", err)
+	}
 
-	protected := http.NewServeMux()
-	handlers.Routes(protected)
+	schema := http.NewServeMux()
+	handlers.SchemaRoutes(schema)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", handlers.HealthHandler)
 	authSvc.Routes(mux)
-	mux.Handle("/", authSvc.RequireAuth(protected))
+	collectionauth.Routes(mux)
+	handlers.ProtectedAPIRoutes(mux, authSvc)
+	mux.Handle("/tables", authSvc.RequireAuth(schema))
+	mux.Handle("/tables/", authSvc.RequireAuth(schema))
 
 	addr := ":" + strconv.Itoa(cfg.HTTPPort)
 
@@ -97,8 +104,8 @@ func cors(allowedOrigins []string, next http.Handler) http.Handler {
 		if allowed[origin] {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
 		}
 
