@@ -8,6 +8,7 @@
 	import ColumnsModal from '$lib/components/ColumnsModal.svelte';
 	import ApiPreviewModal from '$lib/components/ApiPreviewModal.svelte';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+	import AuthModal from '$lib/components/AuthModal.svelte';
 	import type { Column, Row } from '$lib/types';
 
 	let name = $derived(page.params.name ?? '');
@@ -22,6 +23,7 @@
 
 	let showColumnsModal = $state(false);
 	let showApiPreview = $state(false);
+	let showAuthModal = $state(false);
 	// undefined = closed, null = create, Row = edit
 	let editingRecord = $state<Row | null | undefined>(undefined);
 	let confirmingBulkDelete = $state(false);
@@ -110,6 +112,12 @@
 		</div>
 		<div class="flex items-center gap-2">
 			<button
+				onclick={() => (showAuthModal = true)}
+				class="flex items-center gap-1.5 rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+			>
+				<Icon name="lock" class="h-4 w-4" /> Auth
+			</button>
+			<button
 				onclick={() => (showApiPreview = true)}
 				class="flex items-center gap-1.5 rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
 			>
@@ -183,7 +191,7 @@
 								/>
 							</td>
 							{#each columns as col (col.name)}
-								<td class="max-w-[220px] truncate px-4 py-2.5 text-gray-700">
+								<td class="max-w-55 truncate px-4 py-2.5 text-gray-700">
 									{displayValue(kindOf(col.type), row[col.name])}
 								</td>
 							{/each}
@@ -247,6 +255,10 @@
 
 {#if showApiPreview}
 	<ApiPreviewModal collection={name} onclose={() => (showApiPreview = false)} />
+{/if}
+
+{#if showAuthModal}
+	<AuthModal table={name} {columns} onclose={() => (showAuthModal = false)} />
 {/if}
 
 {#if confirmingBulkDelete}

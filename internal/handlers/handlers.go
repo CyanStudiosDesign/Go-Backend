@@ -436,6 +436,17 @@ func EnableAuthHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func GetAuthStatusHandler(w http.ResponseWriter, r *http.Request) {
+	identityColumn, err := db.GetAuthCollection(r.PathValue("name"))
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{
+		"identity_column": identityColumn,
+	})
+}
+
 func SetRuleHandler(w http.ResponseWriter, r *http.Request) {
 	var request SetRuleRequest
 	if !httpx.ReadJSON(w, r, &request) {
@@ -608,6 +619,7 @@ func SchemaRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("POST /tables/{name}/relationships", CreateRelationshipHandler)
 	mux.HandleFunc("POST /tables/{name}/auth", EnableAuthHandler)
+	mux.HandleFunc("GET /tables/{name}/auth", GetAuthStatusHandler)
 	mux.HandleFunc("PUT /tables/{name}/rules/{operation}", SetRuleHandler)
 	mux.HandleFunc("GET /tables/{name}/rules", GetRulesHandler)
 }

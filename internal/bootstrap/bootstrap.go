@@ -1,6 +1,3 @@
-// Package bootstrap is the shared glue used by both cmd/setup and
-// cmd/server: bring up Postgres (embedded mode only), connect, and apply
-// pending migrations.
 package bootstrap
 
 import (
@@ -13,15 +10,12 @@ import (
 	"github.com/CyanStudiosDesign/Go-Backend/internal/pgcluster"
 )
 
-// Result carries anything the caller needs after a successful bootstrap.
 type Result struct {
-	// Cluster is non-nil only in embedded mode. The caller owns its
-	// lifecycle from here and must Stop() it on shutdown.
 	Cluster *pgcluster.Cluster
 }
 
 func Ensure(ctx context.Context, cfg *config.Config) (*Result, error) {
-	var result Result
+	result := &Result{}
 
 	dsn := cfg.ExternalDSN
 
@@ -46,11 +40,11 @@ func Ensure(ctx context.Context, cfg *config.Config) (*Result, error) {
 		return nil, fmt.Errorf("applying migrations: %w", err)
 	}
 
-	return &result, nil
+	return result, nil
 }
 
 func (r *Result) stopClusterOnError() {
-	if r.Cluster != nil {
+	if r != nil && r.Cluster != nil {
 		_ = r.Cluster.Stop()
 	}
 }

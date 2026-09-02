@@ -1,4 +1,4 @@
-import type { Admin, Column, Row } from './types';
+import type { Admin, Column, Row, CollectionRule } from './types';
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? 'http://localhost:8080';
 
@@ -41,6 +41,22 @@ export const api = {
 	logout: () => request<{ message: string }>('/auth/logout', { method: 'POST' }),
 	me: () => request<Admin>('/auth/me'),
 
+	getAuthStatus: (table: string) =>
+	request<{ identity_column: string }>(`/tables/${encodeURIComponent(table)}/auth`),
+enableAuth: (table: string, identityColumn: string) =>
+	request<{ message: string; identity_column: string }>(
+		`/tables/${encodeURIComponent(table)}/auth`,
+		{ method: 'POST', body: JSON.stringify({ identity_column: identityColumn }) }
+	),
+getRules: (table: string) =>
+	request<CollectionRule[]>(`/tables/${encodeURIComponent(table)}/rules`),
+setRule: (table: string, operation: string, rule: string, ownerColumn?: string) =>
+	request<{ message: string }>(
+		`/tables/${encodeURIComponent(table)}/rules/${encodeURIComponent(operation)}`,
+		{ method: 'PUT', body: JSON.stringify({ rule, owner_column: ownerColumn ?? '' }) }
+	),
+
+	
 	// --- tables ---
 	getTables: () => request<string[]>('/tables'),
 	createTable: (name: string, columns: Column[]) =>

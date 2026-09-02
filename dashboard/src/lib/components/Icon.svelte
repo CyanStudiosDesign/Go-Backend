@@ -6,6 +6,7 @@
 		refresh: 'M4 4v5h5M20 20v-5h-5M4.5 9a8 8 0 0 1 14.3-3.5M19.5 15a8 8 0 0 1-14.3 3.5',
 		arrowRight: 'M5 12h14M13 6l6 6-6 6',
 		trash: 'M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13',
+		lock: 'M6 11V7a6 6 0 0 1 12 0v4M5 11h14v10H5V11Z',
 		close: 'M6 6l12 12M18 6 6 18',
 		check: 'M5 13l4 4L19 7',
 		code: 'm9 8-4 4 4 4m6-8 4 4-4 4',

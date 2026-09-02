@@ -6,16 +6,21 @@
 	const base = import.meta.env.VITE_API_BASE ?? 'http://localhost:8080';
 
 	const snippets = [
+		// svelte-ignore state_referenced_locally
 		{ label: 'List records', code: `curl -b cookies.txt ${base}/api/${collection}` },
+		// svelte-ignore state_referenced_locally
 		{ label: 'Get one record', code: `curl -b cookies.txt ${base}/api/${collection}/1` },
 		{
 			label: 'Create a record',
+			// svelte-ignore state_referenced_locally
 			code: `curl -b cookies.txt -X POST ${base}/api/${collection} \\\n  -H "Content-Type: application/json" \\\n  -d '{"...": "..."}'`
 		},
 		{
 			label: 'Update a record',
+			// svelte-ignore state_referenced_locally
 			code: `curl -b cookies.txt -X PATCH ${base}/api/${collection}/1 \\\n  -H "Content-Type: application/json" \\\n  -d '{"...": "..."}'`
 		},
+		// svelte-ignore state_referenced_locally
 		{ label: 'Delete a record', code: `curl -b cookies.txt -X DELETE ${base}/api/${collection}/1` }
 	];
 </script>
