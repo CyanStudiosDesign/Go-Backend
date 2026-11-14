@@ -19,6 +19,7 @@ import (
 	"github.com/CyanStudiosDesign/Go-Backend/internal/config"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/db"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/handlers"
+	"github.com/CyanStudiosDesign/Go-Backend/internal/projectauth"
 )
 
 func main() {
@@ -50,6 +51,10 @@ func main() {
 	if err := collectionauth.Configure(cfg.JWTSecret, cfg.JWTTTL); err != nil {
 		log.Fatal("collection auth: ", err)
 	}
+	projectAuthSvc, err := projectauth.New(db.DB(), cfg.JWTSecret, cfg.JWTTTL)
+	if err != nil {
+		log.Fatal("project auth: ", err)
+	}
 
 	schema := http.NewServeMux()
 	handlers.SchemaRoutes(schema)
@@ -57,8 +62,10 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", handlers.HealthHandler)
 	authSvc.Routes(mux)
+	projectAuthSvc.PublicRoutes(mux)
+	projectAuthSvc.AdminRoutes(mux, authSvc.RequireAuth)
 	collectionauth.Routes(mux)
-	handlers.ProtectedAPIRoutes(mux, authSvc)
+	handlers.ProtectedAPIRoutes(mux, authSvc, projectAuthSvc)
 	mux.Handle("/tables", authSvc.RequireAuth(schema))
 	mux.Handle("/tables/", authSvc.RequireAuth(schema))
 

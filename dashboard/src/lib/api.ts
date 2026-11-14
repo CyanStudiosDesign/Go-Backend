@@ -1,6 +1,19 @@
-import type { Admin, Column, Row, CollectionRule } from './types';
+import type {
+	Admin,
+	AuthOverview,
+	AuthSession,
+	AuthSettings,
+	AuthUser,
+	Column,
+	CollectionRule,
+	Row
+} from './types';
 
-const API_BASE = import.meta.env.VITE_API_BASE ?? 'http://localhost:8080';
+const API_BASE =
+	import.meta.env.VITE_API_BASE ??
+	(typeof window === 'undefined'
+		? 'http://localhost:8080'
+		: `${window.location.protocol}//${window.location.hostname}:8080`);
 
 export class ApiError extends Error {
 	status: number;
@@ -41,22 +54,52 @@ export const api = {
 	logout: () => request<{ message: string }>('/auth/logout', { method: 'POST' }),
 	me: () => request<Admin>('/auth/me'),
 
-	getAuthStatus: (table: string) =>
-	request<{ identity_column: string }>(`/tables/${encodeURIComponent(table)}/auth`),
-enableAuth: (table: string, identityColumn: string) =>
-	request<{ message: string; identity_column: string }>(
-		`/tables/${encodeURIComponent(table)}/auth`,
-		{ method: 'POST', body: JSON.stringify({ identity_column: identityColumn }) }
-	),
-getRules: (table: string) =>
-	request<CollectionRule[]>(`/tables/${encodeURIComponent(table)}/rules`),
-setRule: (table: string, operation: string, rule: string, ownerColumn?: string) =>
-	request<{ message: string }>(
-		`/tables/${encodeURIComponent(table)}/rules/${encodeURIComponent(operation)}`,
-		{ method: 'PUT', body: JSON.stringify({ rule, owner_column: ownerColumn ?? '' }) }
-	),
+	// --- project-wide end-user authentication administration ---
+	getAuthOverview: () => request<AuthOverview>('/auth/overview'),
+	getAuthSettings: () => request<AuthSettings>('/auth/config'),
+	updateAuthSettings: (settings: AuthSettings) =>
+		request<AuthSettings>('/auth/config', {
+			method: 'PUT',
+			body: JSON.stringify(settings)
+		}),
+	getAuthUsers: (query = '', status = '') => {
+		const params = new URLSearchParams();
+		if (query) params.set('q', query);
+		if (status) params.set('status', status);
+		const suffix = params.size ? `?${params.toString()}` : '';
+		return request<AuthUser[]>(`/auth/users${suffix}`);
+	},
+	getAuthUser: (id: string) => request<AuthUser>(`/auth/users/${encodeURIComponent(id)}`),
+	setAuthUserStatus: (id: string, status: 'active' | 'disabled') =>
+		request<AuthUser>(`/auth/users/${encodeURIComponent(id)}`, {
+			method: 'PATCH',
+			body: JSON.stringify({ status })
+		}),
+	deleteAuthUser: (id: string) =>
+		request<{ message: string }>(`/auth/users/${encodeURIComponent(id)}`, {
+			method: 'DELETE',
+			body: JSON.stringify({ confirm: true })
+		}),
+	getAuthSessions: () => request<AuthSession[]>('/auth/sessions'),
 
-	
+	// Legacy collection-scoped authentication remains callable for existing
+	// projects, but new configuration lives under the project Authentication area.
+	getAuthStatus: (table: string) =>
+		request<{ identity_column: string }>(`/tables/${encodeURIComponent(table)}/auth`),
+	enableAuth: (table: string, identityColumn: string) =>
+		request<{ message: string; identity_column: string }>(
+			`/tables/${encodeURIComponent(table)}/auth`,
+			{ method: 'POST', body: JSON.stringify({ identity_column: identityColumn }) }
+		),
+
+	getRules: (table: string) =>
+		request<CollectionRule[]>(`/tables/${encodeURIComponent(table)}/rules`),
+	setRule: (table: string, operation: string, rule: string, ownerColumn?: string) =>
+		request<{ message: string }>(
+			`/tables/${encodeURIComponent(table)}/rules/${encodeURIComponent(operation)}`,
+			{ method: 'PUT', body: JSON.stringify({ rule, owner_column: ownerColumn ?? '' }) }
+		),
+
 	// --- tables ---
 	getTables: () => request<string[]>('/tables'),
 	createTable: (name: string, columns: Column[]) =>
@@ -65,18 +108,17 @@ setRule: (table: string, operation: string, rule: string, ownerColumn?: string) 
 		request(`/tables/${encodeURIComponent(name)}`, { method: 'DELETE' }),
 
 	// --- columns ---
-	getColumns: (table: string) =>
-		request<Column[]>(`/tables/${encodeURIComponent(table)}/columns`),
+	getColumns: (table: string) => request<Column[]>(`/tables/${encodeURIComponent(table)}/columns`),
 	addColumns: (table: string, columns: Column[]) =>
 		request(`/tables/${encodeURIComponent(table)}/columns`, {
 			method: 'POST',
 			body: JSON.stringify({ columns })
 		}),
 	updateColumn: (table: string, oldName: string, updated: { name?: string; type?: string }) =>
-		request(
-			`/tables/${encodeURIComponent(table)}/columns/${encodeURIComponent(oldName)}`,
-			{ method: 'PATCH', body: JSON.stringify(updated) }
-		),
+		request(`/tables/${encodeURIComponent(table)}/columns/${encodeURIComponent(oldName)}`, {
+			method: 'PATCH',
+			body: JSON.stringify(updated)
+		}),
 
 	// --- rows ---
 	getRows: (collection: string) => request<Row[]>(`/api/${encodeURIComponent(collection)}`),

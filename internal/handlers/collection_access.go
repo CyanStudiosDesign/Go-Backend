@@ -11,13 +11,14 @@ import (
 	"github.com/CyanStudiosDesign/Go-Backend/internal/db"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/httpx"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/permissions"
+	"github.com/CyanStudiosDesign/Go-Backend/internal/projectauth"
 )
 
 type access struct {
 	Admin       bool
 	Rule        string
 	OwnerColumn string
-	Identity    *collectionauth.Identity
+	OwnerValue  any
 }
 
 type accessContextKey int
@@ -31,7 +32,7 @@ func accessFromContext(ctx context.Context) access {
 
 // CollectionAccess gives valid admins unrestricted access, then evaluates
 // collection rules for requests without a valid admin session.
-func CollectionAccess(adminAuth *auth.Service, next http.Handler) http.Handler {
+func CollectionAccess(adminAuth *auth.Service, userAuth *projectauth.Service, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if cookie, err := r.Cookie(auth.CookieName); err == nil {
 			if _, err := adminAuth.Validate(r.Context(), cookie.Value); err == nil {
@@ -67,21 +68,27 @@ func CollectionAccess(adminAuth *auth.Service, next http.Handler) http.Handler {
 		}
 
 		granted := access{Rule: rule, OwnerColumn: ownerColumn}
+		if rule == permissions.RuleAdmin {
+			httpx.WriteError(w, http.StatusUnauthorized, "admin authentication required")
+			return
+		}
 		if rule != permissions.RulePublic {
-			identity, err := collectionauth.Validate(collectionauth.BearerToken(r))
-			if err != nil {
-				if !errors.Is(err, collectionauth.ErrUnauthorized) {
-					handleError(w, err)
+			if user, err := userAuth.Validate(r.Context(), projectauth.BearerToken(r)); err == nil {
+				granted.OwnerValue = user.ID
+			} else {
+				// Keep previously issued collection-scoped tokens working while
+				// project-wide authentication becomes the canonical identity source.
+				identity, legacyErr := collectionauth.Validate(collectionauth.BearerToken(r))
+				if legacyErr != nil {
+					httpx.WriteError(w, http.StatusUnauthorized, "user authentication required")
 					return
 				}
-				httpx.WriteError(w, http.StatusUnauthorized, "collection authentication required")
-				return
+				if !identityMatchesRule(collection, ownerColumn, rule, identity) {
+					httpx.WriteError(w, http.StatusUnauthorized, "token is not valid for this collection")
+					return
+				}
+				granted.OwnerValue = identity.RowID
 			}
-			if !identityMatchesRule(collection, ownerColumn, rule, identity) {
-				httpx.WriteError(w, http.StatusUnauthorized, "token is not valid for this collection")
-				return
-			}
-			granted.Identity = identity
 		}
 
 		ctx := context.WithValue(r.Context(), currentAccessKey, granted)

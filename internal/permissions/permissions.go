@@ -11,6 +11,7 @@ const (
 	RulePublic        = "public"
 	RuleAuthenticated = "authenticated"
 	RuleOwner         = "owner"
+	RuleAdmin         = "admin"
 )
 
 var validOperations = map[string]bool{
@@ -25,7 +26,7 @@ func SetRule(tableName, operation, rule, ownerColumn string) error {
 	if !validOperations[operation] {
 		return fmt.Errorf("%w: invalid operation %q", db.ErrInvalid, operation)
 	}
-	if rule != RulePublic && rule != RuleAuthenticated && rule != RuleOwner {
+	if rule != RulePublic && rule != RuleAuthenticated && rule != RuleOwner && rule != RuleAdmin {
 		return fmt.Errorf("%w: invalid rule %q", db.ErrInvalid, rule)
 	}
 

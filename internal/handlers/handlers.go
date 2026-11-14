@@ -13,6 +13,7 @@ import (
 	"github.com/CyanStudiosDesign/Go-Backend/internal/db"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/httpx"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/permissions"
+	"github.com/CyanStudiosDesign/Go-Backend/internal/projectauth"
 )
 
 type CreateTableRequest struct {
@@ -271,11 +272,11 @@ func GetRowsHandler(
 	var rows []map[string]any
 	var err error
 
-	if current.Rule == permissions.RuleOwner && current.Identity != nil {
+	if current.Rule == permissions.RuleOwner && current.OwnerValue != nil {
 		rows, err = db.GetRowsWhere(
 			r.PathValue("collection"),
 			current.OwnerColumn,
-			current.Identity.RowID,
+			current.OwnerValue,
 		)
 	} else {
 		rows, err = db.GetRows(r.PathValue("collection"))
@@ -325,8 +326,8 @@ func AddRowHandler(
 		return
 	}
 	current := accessFromContext(r.Context())
-	if current.Rule == permissions.RuleOwner && current.Identity != nil {
-		values[current.OwnerColumn] = current.Identity.RowID
+	if current.Rule == permissions.RuleOwner && current.OwnerValue != nil {
+		values[current.OwnerColumn] = current.OwnerValue
 	}
 
 	id, err := db.AddRow(
@@ -475,7 +476,7 @@ func GetRulesHandler(w http.ResponseWriter, r *http.Request) {
 
 func targetOwnedByCaller(w http.ResponseWriter, r *http.Request, id int) bool {
 	current := accessFromContext(r.Context())
-	if current.Rule != permissions.RuleOwner || current.Identity == nil {
+	if current.Rule != permissions.RuleOwner || current.OwnerValue == nil {
 		return true
 	}
 	row, err := db.GetRowByID(r.PathValue("collection"), id)
@@ -492,14 +493,14 @@ func targetOwnedByCaller(w http.ResponseWriter, r *http.Request, id int) bool {
 
 func rowOwnedByCaller(r *http.Request, row map[string]any) bool {
 	current := accessFromContext(r.Context())
-	if current.Rule != permissions.RuleOwner || current.Identity == nil {
+	if current.Rule != permissions.RuleOwner || current.OwnerValue == nil {
 		return true
 	}
 	value, ok := row[current.OwnerColumn]
 	if !ok {
 		return false
 	}
-	return fmt.Sprint(value) == strconv.Itoa(current.Identity.RowID)
+	return fmt.Sprint(value) == fmt.Sprint(current.OwnerValue)
 }
 
 func sanitizeRows(collection string, rows []map[string]any) {
@@ -634,12 +635,12 @@ func APIRoutes(mux *http.ServeMux) {
 
 // ProtectedAPIRoutes registers CRUD routes with collection-aware access
 // control on each concrete pattern so path parameters are already resolved.
-func ProtectedAPIRoutes(mux *http.ServeMux, adminAuth *auth.Service) {
-	mux.Handle("GET /api/{collection}", CollectionAccess(adminAuth, http.HandlerFunc(GetRowsHandler)))
-	mux.Handle("POST /api/{collection}", CollectionAccess(adminAuth, http.HandlerFunc(AddRowHandler)))
-	mux.Handle("GET /api/{collection}/{id}", CollectionAccess(adminAuth, http.HandlerFunc(GetRowHandler)))
-	mux.Handle("PATCH /api/{collection}/{id}", CollectionAccess(adminAuth, http.HandlerFunc(UpdateRowHandler)))
-	mux.Handle("DELETE /api/{collection}/{id}", CollectionAccess(adminAuth, http.HandlerFunc(DeleteRowHandler)))
+func ProtectedAPIRoutes(mux *http.ServeMux, adminAuth *auth.Service, userAuth *projectauth.Service) {
+	mux.Handle("GET /api/{collection}", CollectionAccess(adminAuth, userAuth, http.HandlerFunc(GetRowsHandler)))
+	mux.Handle("POST /api/{collection}", CollectionAccess(adminAuth, userAuth, http.HandlerFunc(AddRowHandler)))
+	mux.Handle("GET /api/{collection}/{id}", CollectionAccess(adminAuth, userAuth, http.HandlerFunc(GetRowHandler)))
+	mux.Handle("PATCH /api/{collection}/{id}", CollectionAccess(adminAuth, userAuth, http.HandlerFunc(UpdateRowHandler)))
+	mux.Handle("DELETE /api/{collection}/{id}", CollectionAccess(adminAuth, userAuth, http.HandlerFunc(DeleteRowHandler)))
 }
 
 // Routes registers every schema-management and generic CRUD route on mux.

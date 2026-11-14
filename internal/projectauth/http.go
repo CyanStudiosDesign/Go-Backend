@@ -1,0 +1,247 @@
+package projectauth
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/CyanStudiosDesign/Go-Backend/internal/httpx"
+)
+
+type registerRequest struct {
+	Email    string         `json:"email"`
+	Password string         `json:"password"`
+	Metadata map[string]any `json:"metadata"`
+}
+
+type loginRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+type passwordRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
+type statusRequest struct {
+	Status string `json:"status"`
+}
+
+type deleteRequest struct {
+	Confirm bool `json:"confirm"`
+}
+
+func BearerToken(r *http.Request) string {
+	parts := strings.Fields(strings.TrimSpace(r.Header.Get("Authorization")))
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+		return ""
+	}
+	return parts[1]
+}
+
+func (s *Service) registerHandler(w http.ResponseWriter, r *http.Request) {
+	var request registerRequest
+	if !httpx.ReadJSON(w, r, &request) {
+		return
+	}
+	user, err := s.Register(r.Context(), request.Email, request.Password, request.Metadata)
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, user)
+}
+
+func (s *Service) loginHandler(w http.ResponseWriter, r *http.Request) {
+	var request loginRequest
+	if !httpx.ReadJSON(w, r, &request) {
+		return
+	}
+	token, expiresAt, user, err := s.Login(r.Context(), request.Email, request.Password)
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"access_token": token,
+		"token_type":   "bearer",
+		"expires_at":   expiresAt,
+		"user":         user,
+	})
+}
+
+func (s *Service) meHandler(w http.ResponseWriter, r *http.Request) {
+	user, err := s.Validate(r.Context(), BearerToken(r))
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, user)
+}
+
+func (s *Service) logoutHandler(w http.ResponseWriter, r *http.Request) {
+	if err := s.Logout(r.Context(), BearerToken(r)); err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"message": "logged out"})
+}
+
+func (s *Service) passwordHandler(w http.ResponseWriter, r *http.Request) {
+	var request passwordRequest
+	if !httpx.ReadJSON(w, r, &request) {
+		return
+	}
+	if err := s.ChangePassword(r.Context(), BearerToken(r), request.CurrentPassword, request.NewPassword); err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"message": "password changed"})
+}
+
+func (s *Service) ownSessionsHandler(w http.ResponseWriter, r *http.Request) {
+	items, err := s.ListOwnSessions(r.Context(), BearerToken(r))
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, items)
+}
+
+func (s *Service) revokeOwnSessionHandler(w http.ResponseWriter, r *http.Request) {
+	if err := s.RevokeOwnSession(r.Context(), BearerToken(r), r.PathValue("id")); err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"message": "session revoked"})
+}
+
+func (s *Service) overviewHandler(w http.ResponseWriter, r *http.Request) {
+	value, err := s.Overview(r.Context())
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, value)
+}
+
+func (s *Service) getSettingsHandler(w http.ResponseWriter, r *http.Request) {
+	value, err := s.GetSettings(r.Context())
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, value)
+}
+
+func (s *Service) updateSettingsHandler(w http.ResponseWriter, r *http.Request) {
+	var request Settings
+	if !httpx.ReadJSON(w, r, &request) {
+		return
+	}
+	value, err := s.UpdateSettings(r.Context(), request)
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, value)
+}
+
+func (s *Service) listUsersHandler(w http.ResponseWriter, r *http.Request) {
+	items, err := s.ListUsers(r.Context(), r.URL.Query().Get("q"), r.URL.Query().Get("status"))
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, items)
+}
+
+func (s *Service) getUserHandler(w http.ResponseWriter, r *http.Request) {
+	user, err := s.GetUser(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, user)
+}
+
+func (s *Service) updateUserHandler(w http.ResponseWriter, r *http.Request) {
+	var request statusRequest
+	if !httpx.ReadJSON(w, r, &request) {
+		return
+	}
+	user, err := s.SetUserStatus(r.Context(), r.PathValue("id"), request.Status)
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, user)
+}
+
+func (s *Service) deleteUserHandler(w http.ResponseWriter, r *http.Request) {
+	var request deleteRequest
+	if !httpx.ReadJSON(w, r, &request) {
+		return
+	}
+	if !request.Confirm {
+		httpx.WriteError(w, http.StatusBadRequest, "explicit confirmation is required")
+		return
+	}
+	if err := s.DeleteUser(r.Context(), r.PathValue("id")); err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"message": "user deleted"})
+}
+
+func (s *Service) listAdminSessionsHandler(w http.ResponseWriter, r *http.Request) {
+	items, err := s.ListSessions(r.Context())
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, items)
+}
+
+func (s *Service) PublicRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/auth/register", s.registerHandler)
+	mux.HandleFunc("POST /api/auth/login", s.loginHandler)
+	mux.HandleFunc("GET /api/auth/me", s.meHandler)
+	mux.HandleFunc("POST /api/auth/logout", s.logoutHandler)
+	mux.HandleFunc("POST /api/auth/password", s.passwordHandler)
+	mux.HandleFunc("GET /api/auth/sessions", s.ownSessionsHandler)
+	mux.HandleFunc("DELETE /api/auth/sessions/{id}", s.revokeOwnSessionHandler)
+}
+
+func (s *Service) AdminRoutes(mux *http.ServeMux, require func(http.Handler) http.Handler) {
+	mux.Handle("GET /auth/overview", require(http.HandlerFunc(s.overviewHandler)))
+	mux.Handle("GET /auth/config", require(http.HandlerFunc(s.getSettingsHandler)))
+	mux.Handle("PUT /auth/config", require(http.HandlerFunc(s.updateSettingsHandler)))
+	mux.Handle("GET /auth/users", require(http.HandlerFunc(s.listUsersHandler)))
+	mux.Handle("GET /auth/users/{id}", require(http.HandlerFunc(s.getUserHandler)))
+	mux.Handle("PATCH /auth/users/{id}", require(http.HandlerFunc(s.updateUserHandler)))
+	mux.Handle("DELETE /auth/users/{id}", require(http.HandlerFunc(s.deleteUserHandler)))
+	mux.Handle("GET /auth/sessions", require(http.HandlerFunc(s.listAdminSessionsHandler)))
+}
+
+func writeAuthError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrInvalidCredentials):
+		httpx.WriteError(w, http.StatusUnauthorized, "invalid email or password")
+	case errors.Is(err, ErrUnauthorized):
+		httpx.WriteError(w, http.StatusUnauthorized, "authentication required")
+	case errors.Is(err, ErrUserDisabled):
+		httpx.WriteError(w, http.StatusForbidden, "user account is disabled")
+	case errors.Is(err, ErrAuthDisabled), errors.Is(err, ErrRegistrationDisabled), errors.Is(err, ErrLoginDisabled):
+		httpx.WriteError(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, ErrInvalid):
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, ErrNotFound):
+		httpx.WriteError(w, http.StatusNotFound, "resource not found")
+	case IsUniqueViolation(err):
+		httpx.WriteError(w, http.StatusConflict, "email is already registered")
+	default:
+		httpx.WriteError(w, http.StatusInternalServerError, "unexpected server error")
+	}
+}

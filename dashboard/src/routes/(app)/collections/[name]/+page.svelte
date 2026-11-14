@@ -8,7 +8,7 @@
 	import ColumnsModal from '$lib/components/ColumnsModal.svelte';
 	import ApiPreviewModal from '$lib/components/ApiPreviewModal.svelte';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import AuthModal from '$lib/components/AuthModal.svelte';
+	import PermissionsModal from '$lib/components/PermissionsModal.svelte';
 	import type { Column, Row } from '$lib/types';
 
 	let name = $derived(page.params.name ?? '');
@@ -23,7 +23,7 @@
 
 	let showColumnsModal = $state(false);
 	let showApiPreview = $state(false);
-	let showAuthModal = $state(false);
+	let showPermissionsModal = $state(false);
 	// undefined = closed, null = create, Row = edit
 	let editingRecord = $state<Row | null | undefined>(undefined);
 	let confirmingBulkDelete = $state(false);
@@ -112,10 +112,10 @@
 		</div>
 		<div class="flex items-center gap-2">
 			<button
-				onclick={() => (showAuthModal = true)}
+				onclick={() => (showPermissionsModal = true)}
 				class="flex items-center gap-1.5 rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
 			>
-				<Icon name="lock" class="h-4 w-4" /> Auth
+				<Icon name="lock" class="h-4 w-4" /> Permissions
 			</button>
 			<button
 				onclick={() => (showApiPreview = true)}
@@ -257,8 +257,8 @@
 	<ApiPreviewModal collection={name} onclose={() => (showApiPreview = false)} />
 {/if}
 
-{#if showAuthModal}
-	<AuthModal table={name} {columns} onclose={() => (showAuthModal = false)} />
+{#if showPermissionsModal}
+	<PermissionsModal table={name} {columns} onclose={() => (showPermissionsModal = false)} />
 {/if}
 
 {#if confirmingBulkDelete}

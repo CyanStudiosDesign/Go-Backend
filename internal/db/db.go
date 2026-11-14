@@ -44,6 +44,9 @@ var internalTables = map[string]bool{
 	"auth_collections":    true,
 	"collection_sessions": true,
 	"collection_rules":    true,
+	"auth_settings":       true,
+	"auth_users":          true,
+	"auth_sessions":       true,
 }
 
 func isInternalTable(name string) bool {
