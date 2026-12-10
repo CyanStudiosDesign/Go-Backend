@@ -28,6 +28,8 @@
 			editable.map((c) => [c.name, toInputValue(kindOf(c.type), record?.[c.name])])
 		)
 	);
+	let pendingFiles = $state<Record<string, File>>({});
+	let createdId = $state<number | null>(null);
 	let error = $state('');
 	let busy = $state(false);
 	let confirmingDelete = $state(false);
@@ -39,7 +41,9 @@
 		let payload: Row;
 		try {
 			payload = Object.fromEntries(
-				editable.map((c) => [c.name, fromInputValue(kindOf(c.type), values[c.name])])
+				editable
+					.filter((c) => c.type !== 'FILE')
+					.map((c) => [c.name, fromInputValue(kindOf(c.type), values[c.name])])
 			);
 		} catch {
 			error = 'One of the JSON fields contains invalid JSON.';
@@ -48,11 +52,15 @@
 
 		busy = true;
 		try {
-			if (record) {
-				await api.updateRow(collection, record.id as number, payload);
+			let id = (record?.id as number | undefined) ?? createdId;
+			if (id) {
+				if (Object.keys(payload).length) await api.updateRow(collection, id, payload);
 			} else {
-				await api.addRow(collection, payload);
+				id = (await api.addRow(collection, payload)).id;
+				createdId = id;
 			}
+			for (const [column, file] of Object.entries(pendingFiles))
+				await api.uploadFile(collection, id, column, file);
 			onsaved();
 		} catch (err) {
 			error = err instanceof ApiError ? err.message : 'Something went wrong';
@@ -82,7 +90,37 @@
 			<label class="block">
 				<span class="mb-1 block text-sm font-medium text-gray-700">{col.name}</span>
 
-				{#if kind === 'boolean'}
+				{#if kind === 'file'}
+					<input
+						type="file"
+						accept={col.file?.mime_types.join(',')}
+						onchange={(event) => {
+							const file = event.currentTarget.files?.[0];
+							if (file) pendingFiles[col.name] = file;
+						}}
+						class="block w-full text-sm"
+					/>
+					<span class="mt-1 block text-xs text-gray-500"
+						>{col.file?.protected ? 'Protected' : 'Public'} file · max {Math.round(
+							(col.file?.max_bytes ?? 5242880) / 1048576
+						)} MB</span
+					>
+					{#if record?.[col.name]}<a
+							href={`/api/${encodeURIComponent(collection)}/${record.id}/files/${encodeURIComponent(col.name)}`}
+							class="text-sm underline">Download current file</a
+						><button
+							type="button"
+							class="ml-3 text-sm text-red-600"
+							onclick={async () => {
+								try {
+									await api.deleteFile(collection, record!.id as number, col.name);
+									onsaved();
+								} catch (err) {
+									error = err instanceof Error ? err.message : 'Unable to remove file';
+								}
+							}}>Remove file</button
+						>{/if}
+				{:else if kind === 'boolean'}
 					<select
 						bind:value={values[col.name]}
 						class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-gray-900 focus:outline-none"

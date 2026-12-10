@@ -33,6 +33,10 @@ func accessFromContext(ctx context.Context) access {
 // CollectionAccess gives valid admins unrestricted access, then evaluates
 // collection rules for requests without a valid admin session.
 func CollectionAccess(adminAuth *auth.Service, userAuth *projectauth.Service, next http.Handler) http.Handler {
+	return collectionAccess(adminAuth, userAuth, "", next)
+}
+
+func collectionAccess(adminAuth *auth.Service, userAuth *projectauth.Service, operationOverride string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if cookie, err := r.Cookie(auth.CookieName); err == nil {
 			if _, err := adminAuth.Validate(r.Context(), cookie.Value); err == nil {
@@ -57,9 +61,12 @@ func CollectionAccess(adminAuth *auth.Service, userAuth *projectauth.Service, ne
 		}
 
 		operation := requestOperation(r.Method)
+		if operationOverride != "" {
+			operation = operationOverride
+		}
 		rule, ownerColumn, err := permissions.GetRule(collection, operation)
 		if errors.Is(err, db.ErrNotFound) {
-			rule = permissions.RuleAuthenticated
+			rule = permissions.RuleAdmin
 			err = nil
 		}
 		if err != nil {
@@ -100,7 +107,7 @@ func requestOperation(method string) string {
 	switch method {
 	case http.MethodPost:
 		return "create"
-	case http.MethodGet:
+	case http.MethodGet, http.MethodHead:
 		return "read"
 	case http.MethodPatch, http.MethodPut:
 		return "update"

@@ -10,9 +10,11 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -22,6 +24,8 @@ import (
 	"github.com/CyanStudiosDesign/Go-Backend/internal/config"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/db"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/handlers"
+	"github.com/CyanStudiosDesign/Go-Backend/internal/httpx"
+	"github.com/CyanStudiosDesign/Go-Backend/internal/mailer"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/projectauth"
 	"github.com/CyanStudiosDesign/Go-Backend/web"
 )
@@ -65,6 +69,13 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("project auth: %w", err)
 	}
+	sender, publicURL, err := mailer.FromEnv()
+	if err != nil {
+		return fmt.Errorf("email: %w", err)
+	}
+	if sender != nil {
+		projectAuthSvc.ConfigureEmail(sender, publicURL)
+	}
 
 	schema := http.NewServeMux()
 	handlers.SchemaRoutes(schema)
@@ -79,6 +90,9 @@ func run() error {
 	projectAuthSvc.AdminRoutes(mux, authSvc.RequireAuth)
 	collectionauth.Routes(mux)
 	handlers.ProtectedAPIRoutes(mux, authSvc, projectAuthSvc)
+	if err := handlers.FileRoutes(mux, authSvc, projectAuthSvc, cfg.FilesDir); err != nil {
+		return fmt.Errorf("file storage: %w", err)
+	}
 	mux.Handle("/tables", authSvc.RequireAuth(schema))
 	mux.Handle("/tables/", authSvc.RequireAuth(schema))
 	mux.Handle("/", web.Handler())
@@ -86,8 +100,10 @@ func run() error {
 	addr := net.JoinHostPort(cfg.HTTPHost, strconv.Itoa(cfg.HTTPPort))
 
 	srv := &http.Server{
-		Addr:    addr,
-		Handler: cors(cfg.AllowedOrigins, mux),
+		Addr:              addr,
+		Handler:           cors(cfg.AllowedOrigins, authLimits(handlers.WithFileStorage(cfg.FilesDir, mux))),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	serveErr := make(chan error, 1)
@@ -115,6 +131,17 @@ func run() error {
 	return nil
 }
 
+func authLimits(next http.Handler) http.Handler {
+	limited := httpx.RateLimit(next, 30, time.Minute)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && (r.URL.Path == "/auth/login" || strings.HasPrefix(r.URL.Path, "/api/auth/") || strings.Contains(r.URL.Path, "/auth/login") || strings.Contains(r.URL.Path, "/auth/register")) {
+			limited.ServeHTTP(w, r)
+		} else {
+			next.ServeHTTP(w, r)
+		}
+	})
+}
+
 func cors(allowedOrigins []string, next http.Handler) http.Handler {
 	allowed := make(map[string]bool, len(allowedOrigins))
 	for _, origin := range allowedOrigins {
@@ -123,8 +150,18 @@ func cors(allowedOrigins []string, next http.Handler) http.Handler {
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
+		if origin != "" && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+			if _, err := r.Cookie(auth.CookieName); err == nil && !allowed[origin] {
+				parsed, parseErr := url.Parse(origin)
+				if parseErr != nil || parsed.Host != r.Host || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+					httpx.WriteError(w, http.StatusForbidden, "untrusted origin for admin session request")
+					return
+				}
+			}
+		}
 
 		if allowed[origin] {
+			w.Header().Set("Access-Control-Expose-Headers", "X-Total-Count, X-Page, X-Per-Page, X-Total-Pages")
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")

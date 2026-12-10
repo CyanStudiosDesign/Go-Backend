@@ -10,6 +10,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -21,6 +22,7 @@ import (
 	"github.com/CyanStudiosDesign/Go-Backend/internal/config"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/db"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/migrate"
+	"github.com/CyanStudiosDesign/Go-Backend/internal/pgcluster"
 )
 
 func main() {
@@ -30,7 +32,17 @@ func main() {
 }
 
 func run() error {
+	// Upgrade compatibility probes must not load config, generate credentials,
+	// start Postgres, or apply migrations.
+	if len(os.Args) == 2 && os.Args[1] == "--runtime-info" {
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"upgradeProtocol": 1,
+			"configVersion":   1,
+			"postgresMajor":   strings.Split(string(pgcluster.V), ".")[0],
+		})
+	}
 	fs := flag.NewFlagSet("setup", flag.ExitOnError)
+	migrateOnly := fs.Bool("migrate-only", false, "apply migrations without seeding or creating an admin")
 	seed := fs.Bool("seed", false, "apply db/seed/seed.sql after migrating")
 	adminEmail := fs.String("admin-email", os.Getenv("GB_ADMIN_EMAIL"), "create the first admin non-interactively (or GB_ADMIN_EMAIL)")
 	adminPassword := fs.String("admin-password", os.Getenv("GB_ADMIN_PASSWORD"), "first admin password (prefer GB_ADMIN_PASSWORD to avoid shell history)")
@@ -58,6 +70,9 @@ func run() error {
 	defer db.Close()
 
 	log.Println("migrations applied")
+	if *migrateOnly {
+		return nil
+	}
 
 	if *seed {
 		if err := migrate.Seed(ctx, db.DB()); err != nil {

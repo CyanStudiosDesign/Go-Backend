@@ -1,9 +1,11 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/lib/pq"
@@ -118,10 +120,13 @@ func DeleteTableHandler(
 ) {
 	name := r.PathValue("name")
 
-	if err := db.DropTable(name); err != nil {
+	keys, err := db.DropTable(name)
+	if err != nil {
 		handleError(w, err)
 		return
 	}
+
+	removeStoredFiles(r, keys)
 
 	httpx.WriteJSON(
 		w,
@@ -268,26 +273,27 @@ func GetRowsHandler(
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
-	current := accessFromContext(r.Context())
-	var rows []map[string]any
-	var err error
-
-	if current.Rule == permissions.RuleOwner && current.OwnerValue != nil {
-		rows, err = db.GetRowsWhere(
-			r.PathValue("collection"),
-			current.OwnerColumn,
-			current.OwnerValue,
-		)
-	} else {
-		rows, err = db.GetRows(r.PathValue("collection"))
+	ownerColumn, owner := ownerScope(r)
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		httpx.WriteError(w, 400, "invalid query string")
+		return
 	}
+	result, err := db.ListRows(r.Context(), r.PathValue("collection"), query, ownerColumn, owner)
 	if err != nil {
 		handleError(w, err)
 		return
 	}
-	sanitizeRows(r.PathValue("collection"), rows)
-
-	httpx.WriteJSON(w, http.StatusOK, rows)
+	sanitizeRows(r.PathValue("collection"), result.Items)
+	w.Header().Set("X-Total-Count", strconv.Itoa(result.TotalItems))
+	w.Header().Set("X-Page", strconv.Itoa(result.Page))
+	w.Header().Set("X-Per-Page", strconv.Itoa(result.PerPage))
+	w.Header().Set("X-Total-Pages", strconv.Itoa(result.TotalPages))
+	if r.URL.Query().Get("envelope") == "true" {
+		httpx.WriteJSON(w, http.StatusOK, result)
+	} else {
+		httpx.WriteJSON(w, http.StatusOK, result.Items)
+	}
 }
 
 func GetRowHandler(
@@ -325,9 +331,13 @@ func AddRowHandler(
 	if !httpx.ReadJSON(w, r, &values) {
 		return
 	}
-	current := accessFromContext(r.Context())
-	if current.Rule == permissions.RuleOwner && current.OwnerValue != nil {
-		values[current.OwnerColumn] = current.OwnerValue
+	if err := protectOwnership(r, values, true); err != nil {
+		handleError(w, err)
+		return
+	}
+	if err := db.ValidateValues(r.PathValue("collection"), values, true); err != nil {
+		handleError(w, err)
+		return
 	}
 
 	id, err := db.AddRow(
@@ -363,15 +373,16 @@ func UpdateRowHandler(
 	if !httpx.ReadJSON(w, r, &values) {
 		return
 	}
-	if !targetOwnedByCaller(w, r, id) {
+	if err := protectOwnership(r, values, false); err != nil {
+		handleError(w, err)
 		return
 	}
-
-	err := db.UpdateRow(
-		r.PathValue("collection"),
-		id,
-		values,
-	)
+	if err := db.ValidateValues(r.PathValue("collection"), values, false); err != nil {
+		handleError(w, err)
+		return
+	}
+	ownerColumn, owner := ownerScope(r)
+	err := db.UpdateRowScoped(r.PathValue("collection"), id, values, ownerColumn, owner)
 	if err != nil {
 		handleError(w, err)
 		return
@@ -395,18 +406,13 @@ func DeleteRowHandler(
 	if !ok {
 		return
 	}
-	if !targetOwnedByCaller(w, r, id) {
-		return
-	}
-
-	err := db.DeleteRow(
-		r.PathValue("collection"),
-		id,
-	)
+	ownerColumn, owner := ownerScope(r)
+	keys, err := db.DeleteRowScoped(r.PathValue("collection"), id, ownerColumn, owner)
 	if err != nil {
 		handleError(w, err)
 		return
 	}
+	removeStoredFiles(r, keys)
 
 	httpx.WriteJSON(
 		w,
@@ -540,6 +546,10 @@ func handleError(
 	w http.ResponseWriter,
 	err error,
 ) {
+	if errors.Is(err, context.DeadlineExceeded) {
+		httpx.WriteError(w, 504, "query timed out; narrow the query")
+		return
+	}
 	if errors.Is(err, db.ErrInvalid) {
 		httpx.WriteError(
 			w,
@@ -562,7 +572,9 @@ func handleError(
 
 	if errors.As(err, &pqError) {
 		switch pqError.Code {
-		case "22P02", "23502":
+		case "57014":
+			httpx.WriteError(w, 504, "query timed out; narrow the query")
+		case "22P02", "23502", "22001", "22003", "22007", "22008", "23514":
 			httpx.WriteError(
 				w,
 				http.StatusBadRequest,
@@ -623,6 +635,7 @@ func SchemaRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /tables/{name}/auth", GetAuthStatusHandler)
 	mux.HandleFunc("PUT /tables/{name}/rules/{operation}", SetRuleHandler)
 	mux.HandleFunc("GET /tables/{name}/rules", GetRulesHandler)
+	mux.HandleFunc("PUT /tables/{name}/files/{column}", SetFileFieldHandler)
 }
 
 func APIRoutes(mux *http.ServeMux) {
@@ -647,4 +660,35 @@ func ProtectedAPIRoutes(mux *http.ServeMux, adminAuth *auth.Service, userAuth *p
 func Routes(mux *http.ServeMux) {
 	SchemaRoutes(mux)
 	APIRoutes(mux)
+}
+
+func ownerScope(r *http.Request) (string, any) {
+	current := accessFromContext(r.Context())
+	if current.Rule == permissions.RuleOwner {
+		return current.OwnerColumn, current.OwnerValue
+	}
+	return "", nil
+}
+
+func protectOwnership(r *http.Request, values map[string]any, creating bool) error {
+	current := accessFromContext(r.Context())
+	if current.Admin {
+		return nil
+	}
+	rules, err := permissions.GetRules(r.PathValue("collection"))
+	if err != nil {
+		return err
+	}
+	for _, rule := range rules {
+		if rule.Rule != permissions.RuleOwner {
+			continue
+		}
+		if _, supplied := values[rule.OwnerColumn]; supplied {
+			return fmt.Errorf("%w: owner fields are assigned by the server and cannot be submitted", db.ErrInvalid)
+		}
+	}
+	if creating && current.Rule == permissions.RuleOwner {
+		values[current.OwnerColumn] = current.OwnerValue
+	}
+	return nil
 }

@@ -82,6 +82,24 @@
 				>
 				<input type="checkbox" bind:checked={settings.allow_login} class="mt-1 h-4 w-4" />
 			</label>
+			<label class="flex items-start justify-between gap-6">
+				<span
+					><strong class="block text-sm text-gray-900">Require verified email</strong><span
+						class="text-xs text-gray-500"
+						>Users must verify their email before signing in. Configure SMTP first.</span
+					></span
+				>
+				<input
+					type="checkbox"
+					bind:checked={settings.require_email_verification}
+					class="mt-1 h-4 w-4"
+				/>
+			</label>
+			<p class="text-xs text-gray-500">
+				Recovery and verification emails use GB_SMTP_HOST, GB_SMTP_PORT, GB_SMTP_FROM and
+				GB_PUBLIC_URL from your server environment. Optional credentials: GB_SMTP_USER /
+				GB_SMTP_PASSWORD.
+			</p>
 			<label class="block">
 				<span class="text-sm font-medium text-gray-900">Session lifetime (seconds)</span>
 				<input

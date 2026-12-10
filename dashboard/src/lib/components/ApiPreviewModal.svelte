@@ -3,11 +3,21 @@
 
 	let { collection, onclose }: { collection: string; onclose: () => void } = $props();
 
-	const base = import.meta.env.VITE_API_BASE ?? 'http://localhost:8080';
+	const base =
+		import.meta.env.VITE_API_BASE ??
+		(typeof window === 'undefined' ? 'http://127.0.0.1:8080' : window.location.origin);
 
 	const snippets = [
 		// svelte-ignore state_referenced_locally
-		{ label: 'List records', code: `curl -b cookies.txt ${base}/api/${collection}` },
+		{
+			label: 'List records (paginated)',
+			code: `curl -b cookies.txt "${base}/api/${collection}?envelope=true&page=1&perPage=20&sort=-id"`
+		},
+		// svelte-ignore state_referenced_locally
+		{
+			label: 'Application-user request',
+			code: `curl "${base}/api/${collection}" -H "Authorization: Bearer $ACCESS_TOKEN"`
+		},
 		// svelte-ignore state_referenced_locally
 		{ label: 'Get one record', code: `curl -b cookies.txt ${base}/api/${collection}/1` },
 		{
@@ -36,7 +46,9 @@
 			</div>
 		{/each}
 		<p class="text-xs text-gray-400">
-			Requests require an authenticated session cookie from a prior /auth/login.
+			Admin examples use a session cookie from /auth/login. Application users use bearer tokens from
+			/api/auth/login and follow collection permissions. Lists default to 50 records, with a maximum
+			page size of 200.
 		</p>
 	</div>
 </Modal>

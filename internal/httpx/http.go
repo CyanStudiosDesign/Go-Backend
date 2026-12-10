@@ -5,6 +5,7 @@ package httpx
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 )
 
@@ -21,11 +22,17 @@ func WriteError(w http.ResponseWriter, status int, message string) {
 // ReadJSON decodes the request body into destination, rejecting unknown
 // fields. On failure it writes a 400 response itself and returns false.
 func ReadJSON(w http.ResponseWriter, r *http.Request, destination any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	decoder := json.NewDecoder(r.Body)
+	decoder.UseNumber()
 	decoder.DisallowUnknownFields()
 
 	if err := decoder.Decode(destination); err != nil {
 		WriteError(w, http.StatusBadRequest, "invalid JSON body")
+		return false
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		WriteError(w, http.StatusBadRequest, "body must contain one JSON value")
 		return false
 	}
 

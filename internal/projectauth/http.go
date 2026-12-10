@@ -205,6 +205,10 @@ func (s *Service) listAdminSessionsHandler(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Service) PublicRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/auth/password/reset/request", s.emailRequestHandler("reset"))
+	mux.HandleFunc("POST /api/auth/password/reset/confirm", s.emailConfirmHandler("reset"))
+	mux.HandleFunc("POST /api/auth/email/verification/request", s.emailRequestHandler("verify"))
+	mux.HandleFunc("POST /api/auth/email/verification/confirm", s.emailConfirmHandler("verify"))
 	mux.HandleFunc("POST /api/auth/register", s.registerHandler)
 	mux.HandleFunc("POST /api/auth/login", s.loginHandler)
 	mux.HandleFunc("GET /api/auth/me", s.meHandler)
@@ -227,6 +231,8 @@ func (s *Service) AdminRoutes(mux *http.ServeMux, require func(http.Handler) htt
 
 func writeAuthError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, ErrEmailUnverified):
+		httpx.WriteError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, ErrInvalidCredentials):
 		httpx.WriteError(w, http.StatusUnauthorized, "invalid email or password")
 	case errors.Is(err, ErrUnauthorized):

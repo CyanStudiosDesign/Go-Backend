@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -46,6 +47,9 @@ func New(cfg config.EmbeddedConfig) *Cluster {
 }
 
 func (c *Cluster) Start() error {
+	if err := validateExistingData(c.cfg.DataPath); err != nil {
+		return err
+	}
 	if err := c.ep.Start(); err != nil {
 		if isStaleLockError(err) {
 			return c.ep.Start()
@@ -59,6 +63,33 @@ func (c *Cluster) Start() error {
 		return fmt.Errorf("ensuring database %q: %w", c.cfg.Database, err)
 	}
 
+	return nil
+}
+
+// Never let the embedded library reinitialize a nonempty data directory when
+// restoring an incompatible or incomplete cluster.
+func validateExistingData(directory string) error {
+	version, err := os.ReadFile(filepath.Join(directory, "PG_VERSION"))
+	if err == nil {
+		major := strings.Split(string(V), ".")[0]
+		if strings.TrimSpace(string(version)) != major {
+			return fmt.Errorf("Postgres data major version %q does not match runtime %s; migrate the database separately", strings.TrimSpace(string(version)), major)
+		}
+		return nil
+	}
+	if !os.IsNotExist(err) {
+		return fmt.Errorf("reading Postgres data version: %w", err)
+	}
+	entries, err := os.ReadDir(directory)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if len(entries) > 0 {
+		return fmt.Errorf("Postgres data directory is nonempty but has no PG_VERSION; inspect or restore it before startup")
+	}
 	return nil
 }
 

@@ -37,6 +37,7 @@ type Config struct {
 
 	HTTPPort       int
 	HTTPHost       string
+	FilesDir       string
 	AllowedOrigins []string
 	JWTSecret      string
 	JWTTTL         time.Duration
@@ -108,6 +109,7 @@ func Load(fs *flag.FlagSet) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolving data dir: %w", err)
 	}
+	cfg.FilesDir = filepath.Join(absDataDir, "uploads")
 
 	cfg.JWTSecret = *jwtSecret
 	if cfg.JWTSecret == "" {

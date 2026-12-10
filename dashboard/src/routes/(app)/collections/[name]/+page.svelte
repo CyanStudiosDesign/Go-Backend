@@ -18,6 +18,14 @@
 	let loading = $state(false);
 	let error = $state('');
 	let search = $state('');
+	let activeSearch = $state('');
+	let pageNum = $state(1);
+	let totalItems = $state(0);
+	let totalPages = $state(0);
+	let sort = $state('id');
+	let filter = $state('');
+	let activeFilter = $state('');
+	let requestSequence = 0;
 	let selected = $state<Set<number>>(new Set());
 	let columnsVersion = $state(0);
 
@@ -33,14 +41,22 @@
 	});
 
 	async function load() {
+		const sequence = ++requestSequence;
 		loading = true;
 		error = '';
 		selected = new Set();
 
 		try {
-			const [cols, data] = await Promise.all([api.getColumns(name), api.getRows(name)]);
+			const [cols, data] = await Promise.all([
+				api.getColumns(name),
+				api.getRows(name, pageNum, activeSearch, sort, activeFilter)
+			]);
+			if (sequence !== requestSequence) return;
 			columns = cols;
-			rows = data;
+			rows = data.items;
+			totalItems = data.totalItems;
+			totalPages = data.totalPages;
+			if (pageNum > Math.max(1, totalPages)) pageNum = Math.max(1, totalPages);
 			columnsVersion++;
 		} catch (err) {
 			error = err instanceof ApiError ? err.message : 'Something went wrong';
@@ -49,17 +65,7 @@
 		}
 	}
 
-	let filteredRows = $derived(
-		search.trim() === ''
-			? rows
-			: rows.filter((row) =>
-					Object.values(row).some((v) =>
-						String(v ?? '')
-							.toLowerCase()
-							.includes(search.toLowerCase())
-					)
-				)
-	);
+	let filteredRows = $derived(rows);
 
 	function toggleAll(event: Event) {
 		const checked = (event.target as HTMLInputElement).checked;
@@ -81,6 +87,7 @@
 
 	function displayValue(kind: string, value: unknown): string {
 		if (value === null || value === undefined || value === '') return 'N/A';
+		if (kind === 'file') return value ? 'Attached file' : 'N/A';
 		if (kind === 'boolean') return value ? 'True' : 'False';
 		if (kind === 'json') return typeof value === 'string' ? value : JSON.stringify(value);
 		return String(value);
@@ -140,9 +147,41 @@
 			/>
 			<input
 				bind:value={search}
-				placeholder="Search records..."
+				placeholder="Search text fields (press Enter)"
+				onkeydown={(event) => {
+					if (event.key === 'Enter') {
+						activeSearch = search;
+						activeFilter = filter;
+						pageNum = 1;
+					}
+				}}
 				class="w-full rounded-lg border border-gray-200 bg-gray-50 py-2 pr-3 pl-9 text-sm focus:border-gray-900 focus:bg-white focus:outline-none"
 			/>
+		</div>
+		<div class="mt-2 flex flex-wrap items-center gap-2 text-sm">
+			<input
+				aria-label="JSON filters"
+				bind:value={filter}
+				placeholder={JSON.stringify({ title: { contains: 'hello' } })}
+				class="rounded border border-gray-300 px-2 py-1"
+			/>
+			<select
+				aria-label="Sort records"
+				bind:value={sort}
+				class="rounded border border-gray-300 px-2 py-1"
+			>
+				{#each columns.filter((c) => c.type !== 'FILE') as c}<option value={c.name}
+						>{c.name} ↑</option
+					><option value={'-' + c.name}>{c.name} ↓</option>{/each}
+			</select>
+			<button
+				onclick={() => {
+					activeSearch = search;
+					activeFilter = filter;
+					pageNum = 1;
+				}}
+				class="rounded border px-3 py-1">Apply search / filter</button
+			>
 		</div>
 	</div>
 
@@ -215,7 +254,20 @@
 				</tbody>
 			</table>
 			<div class="px-6 py-3 text-right text-xs text-gray-400">
-				Showing {filteredRows.length} of {rows.length}
+				<div class="flex items-center justify-between">
+					<span
+						>Showing {rows.length} of {totalItems} records · Page {pageNum} of {Math.max(
+							1,
+							totalPages
+						)}</span
+					>
+					<div class="flex gap-3">
+						<button disabled={loading || pageNum <= 1} onclick={() => pageNum--}>Previous</button
+						><button disabled={loading || pageNum >= totalPages} onclick={() => pageNum++}
+							>Next</button
+						>
+					</div>
+				</div>
 			</div>
 		{/if}
 	</div>

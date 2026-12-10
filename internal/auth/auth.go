@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -244,6 +245,7 @@ func setSessionCookie(w http.ResponseWriter, token string, expiresAt time.Time) 
 		Path:     "/",
 		Expires:  expiresAt,
 		HttpOnly: true,
+		Secure:   os.Getenv("GB_COOKIE_SECURE") == "true",
 		SameSite: http.SameSiteLaxMode,
 	})
 }
@@ -255,6 +257,7 @@ func clearSessionCookie(w http.ResponseWriter) {
 		Path:     "/",
 		MaxAge:   -1,
 		HttpOnly: true,
+		Secure:   os.Getenv("GB_COOKIE_SECURE") == "true",
 		SameSite: http.SameSiteLaxMode,
 	})
 }

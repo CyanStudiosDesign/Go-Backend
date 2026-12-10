@@ -5,11 +5,12 @@
 // This module bridges the two: picking a form widget from what we read, and
 // mapping back to a canonical type keyword for what we write.
 
-export type ColumnKind = 'text' | 'integer' | 'boolean' | 'date' | 'timestamp' | 'json';
+export type ColumnKind = 'text' | 'integer' | 'boolean' | 'date' | 'timestamp' | 'json' | 'file';
 
 export function kindOf(dataType: string): ColumnKind {
 	const t = dataType.toLowerCase();
 
+	if (t === 'file') return 'file';
 	if (t === 'boolean') return 'boolean';
 	if (t === 'date') return 'date';
 	if (t.startsWith('timestamp')) return 'timestamp';

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net/mail"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -45,6 +46,10 @@ type Service struct {
 	db         *sql.DB
 	secret     []byte
 	defaultTTL time.Duration
+	mailer     Mailer
+	publicURL  string
+	emailOnce  sync.Once
+	emailQueue chan emailJob
 }
 
 func New(db *sql.DB, secret string, defaultTTL time.Duration) (*Service, error) {
@@ -55,21 +60,23 @@ func New(db *sql.DB, secret string, defaultTTL time.Duration) (*Service, error) 
 }
 
 type Settings struct {
-	Enabled           bool      `json:"enabled"`
-	AllowRegistration bool      `json:"allow_registration"`
-	AllowLogin        bool      `json:"allow_login"`
-	SessionTTLSeconds int       `json:"session_ttl_seconds"`
-	UpdatedAt         time.Time `json:"updated_at"`
+	RequireEmailVerification bool      `json:"require_email_verification"`
+	Enabled                  bool      `json:"enabled"`
+	AllowRegistration        bool      `json:"allow_registration"`
+	AllowLogin               bool      `json:"allow_login"`
+	SessionTTLSeconds        int       `json:"session_ttl_seconds"`
+	UpdatedAt                time.Time `json:"updated_at"`
 }
 
 type User struct {
-	ID           string         `json:"id"`
-	Email        string         `json:"email"`
-	Status       string         `json:"status"`
-	Metadata     map[string]any `json:"metadata"`
-	CreatedAt    time.Time      `json:"created_at"`
-	UpdatedAt    time.Time      `json:"updated_at"`
-	LastSignInAt *time.Time     `json:"last_sign_in_at,omitempty"`
+	EmailVerified bool           `json:"email_verified"`
+	ID            string         `json:"id"`
+	Email         string         `json:"email"`
+	Status        string         `json:"status"`
+	Metadata      map[string]any `json:"metadata"`
+	CreatedAt     time.Time      `json:"created_at"`
+	UpdatedAt     time.Time      `json:"updated_at"`
+	LastSignInAt  *time.Time     `json:"last_sign_in_at,omitempty"`
 }
 
 type Session struct {
@@ -98,10 +105,10 @@ type tokenClaims struct {
 func (s *Service) GetSettings(ctx context.Context) (Settings, error) {
 	var value Settings
 	err := s.db.QueryRowContext(ctx, `
-		SELECT enabled, allow_registration, allow_login, session_ttl_seconds, updated_at
+		SELECT enabled, allow_registration, allow_login, session_ttl_seconds, updated_at, require_email_verification
 		FROM auth_settings WHERE id = 1
 	`).Scan(&value.Enabled, &value.AllowRegistration, &value.AllowLogin,
-		&value.SessionTTLSeconds, &value.UpdatedAt)
+		&value.SessionTTLSeconds, &value.UpdatedAt, &value.RequireEmailVerification)
 	return value, err
 }
 
@@ -110,15 +117,19 @@ func (s *Service) UpdateSettings(ctx context.Context, value Settings) (Settings,
 	if ttl < minSessionTTL || ttl > maxSessionTTL {
 		return Settings{}, fmt.Errorf("%w: session TTL must be between 300 and 2592000 seconds", ErrInvalid)
 	}
+	if value.RequireEmailVerification && s.mailer == nil {
+		return Settings{}, fmt.Errorf("%w: configure SMTP and GB_PUBLIC_URL before requiring email verification", ErrInvalid)
+	}
+
 	err := s.db.QueryRowContext(ctx, `
 		UPDATE auth_settings
 		SET enabled = $1, allow_registration = $2, allow_login = $3,
-			session_ttl_seconds = $4, updated_at = now()
+			session_ttl_seconds = $4, updated_at = now(), require_email_verification=$5
 		WHERE id = 1
-		RETURNING enabled, allow_registration, allow_login, session_ttl_seconds, updated_at
-	`, value.Enabled, value.AllowRegistration, value.AllowLogin, value.SessionTTLSeconds).
+		RETURNING enabled, allow_registration, allow_login, session_ttl_seconds, updated_at, require_email_verification
+	`, value.Enabled, value.AllowRegistration, value.AllowLogin, value.SessionTTLSeconds, value.RequireEmailVerification).
 		Scan(&value.Enabled, &value.AllowRegistration, &value.AllowLogin,
-			&value.SessionTTLSeconds, &value.UpdatedAt)
+			&value.SessionTTLSeconds, &value.UpdatedAt, &value.RequireEmailVerification)
 	return value, err
 }
 
@@ -176,15 +187,18 @@ func (s *Service) Register(ctx context.Context, email, password string, metadata
 	err = s.db.QueryRowContext(ctx, `
 		INSERT INTO auth_users (id, email, password_hash, metadata)
 		VALUES ($1, $2, $3, $4)
-		RETURNING id, email, status, metadata, created_at, updated_at, last_sign_in_at
+		RETURNING id, email, status, metadata, created_at, updated_at, last_sign_in_at, email_verified
 	`, id, email, string(hash), encodedMetadata).
 		Scan(&user.ID, &user.Email, &user.Status, &rawMetadata,
-			&user.CreatedAt, &user.UpdatedAt, &user.LastSignInAt)
+			&user.CreatedAt, &user.UpdatedAt, &user.LastSignInAt, &user.EmailVerified)
 	if err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal(rawMetadata, &user.Metadata); err != nil {
 		return nil, err
+	}
+	if settings.RequireEmailVerification {
+		s.enqueueEmail(user.Email, "verify")
 	}
 	return &user, nil
 }
@@ -208,10 +222,10 @@ func (s *Service) Login(ctx context.Context, email, password string) (string, ti
 	var hash string
 	var rawMetadata []byte
 	err = s.db.QueryRowContext(ctx, `
-		SELECT id, email, password_hash, status, metadata, created_at, updated_at, last_sign_in_at
+		SELECT id, email, password_hash, status, metadata, created_at, updated_at, last_sign_in_at, email_verified
 		FROM auth_users WHERE email = $1
 	`, email).Scan(&user.ID, &user.Email, &hash, &user.Status, &rawMetadata,
-		&user.CreatedAt, &user.UpdatedAt, &user.LastSignInAt)
+		&user.CreatedAt, &user.UpdatedAt, &user.LastSignInAt, &user.EmailVerified)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", time.Time{}, nil, ErrInvalidCredentials
 	}
@@ -223,6 +237,9 @@ func (s *Service) Login(ctx context.Context, email, password string) (string, ti
 	}
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
 		return "", time.Time{}, nil, ErrInvalidCredentials
+	}
+	if settings.RequireEmailVerification && !user.EmailVerified {
+		return "", time.Time{}, nil, ErrEmailUnverified
 	}
 	_ = json.Unmarshal(rawMetadata, &user.Metadata)
 
@@ -308,17 +325,20 @@ func (s *Service) Validate(ctx context.Context, token string) (*User, error) {
 	var revokedAt sql.NullTime
 	err = s.db.QueryRowContext(ctx, `
 		SELECT u.id, u.email, u.status, u.metadata, u.created_at, u.updated_at,
-			u.last_sign_in_at, s.expires_at, s.revoked_at
+			u.last_sign_in_at, u.email_verified, s.expires_at, s.revoked_at
 		FROM auth_sessions s
 		JOIN auth_users u ON u.id = s.user_id
 		WHERE s.id = $1 AND s.user_id = $2
 	`, claims.ID, claims.Subject).Scan(&user.ID, &user.Email, &user.Status, &rawMetadata,
-		&user.CreatedAt, &user.UpdatedAt, &user.LastSignInAt, &expiresAt, &revokedAt)
+		&user.CreatedAt, &user.UpdatedAt, &user.LastSignInAt, &user.EmailVerified, &expiresAt, &revokedAt)
 	if err := sessionValidationError(err, revokedAt, expiresAt); err != nil {
 		return nil, err
 	}
 	if user.Status != StatusActive {
 		return nil, ErrUserDisabled
+	}
+	if settings.RequireEmailVerification && !user.EmailVerified {
+		return nil, ErrEmailUnverified
 	}
 	if err := json.Unmarshal(rawMetadata, &user.Metadata); err != nil {
 		return nil, err
@@ -395,6 +415,9 @@ func (s *Service) ChangePassword(ctx context.Context, token, currentPassword, ne
 	`, user.ID, claims.ID); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM auth_action_tokens WHERE user_id=$1 AND purpose='reset'", user.ID); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -429,7 +452,7 @@ func (s *Service) ListUsers(ctx context.Context, query, status string) ([]User, 
 		return nil, fmt.Errorf("%w: invalid status", ErrInvalid)
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, email, status, metadata, created_at, updated_at, last_sign_in_at
+		SELECT id, email, status, metadata, created_at, updated_at, last_sign_in_at, email_verified
 		FROM auth_users
 		WHERE ($1 = '' OR email ILIKE '%' || $1 || '%')
 		AND ($2 = '' OR status = $2)
@@ -447,10 +470,10 @@ func (s *Service) GetUser(ctx context.Context, id string) (*User, error) {
 	var user User
 	var rawMetadata []byte
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, email, status, metadata, created_at, updated_at, last_sign_in_at
+		SELECT id, email, status, metadata, created_at, updated_at, last_sign_in_at, email_verified
 		FROM auth_users WHERE id = $1
 	`, id).Scan(&user.ID, &user.Email, &user.Status, &rawMetadata,
-		&user.CreatedAt, &user.UpdatedAt, &user.LastSignInAt)
+		&user.CreatedAt, &user.UpdatedAt, &user.LastSignInAt, &user.EmailVerified)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -483,6 +506,11 @@ func (s *Service) SetUserStatus(ctx context.Context, id, status string) (*User, 
 	if status == StatusDisabled {
 		if _, err := tx.ExecContext(ctx,
 			"UPDATE auth_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", id); err != nil {
+			return nil, err
+		}
+	}
+	if status == StatusDisabled {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM auth_action_tokens WHERE user_id=$1", id); err != nil {
 			return nil, err
 		}
 	}
@@ -523,7 +551,7 @@ func (s *Service) Overview(ctx context.Context) (Overview, error) {
 		return Overview{}, err
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, email, status, metadata, created_at, updated_at, last_sign_in_at
+		SELECT id, email, status, metadata, created_at, updated_at, last_sign_in_at, email_verified
 		FROM auth_users ORDER BY created_at DESC LIMIT 5
 	`)
 	if err != nil {
@@ -588,7 +616,7 @@ func scanUsers(rows userRows) ([]User, error) {
 		var item User
 		var rawMetadata []byte
 		if err := rows.Scan(&item.ID, &item.Email, &item.Status, &rawMetadata,
-			&item.CreatedAt, &item.UpdatedAt, &item.LastSignInAt); err != nil {
+			&item.CreatedAt, &item.UpdatedAt, &item.LastSignInAt, &item.EmailVerified); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(rawMetadata, &item.Metadata); err != nil {

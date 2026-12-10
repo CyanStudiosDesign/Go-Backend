@@ -20,8 +20,10 @@ var (
 )
 
 type Column struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
+	Name     string     `json:"name"`
+	Type     string     `json:"type"`
+	Required bool       `json:"required,omitempty"`
+	File     *FileField `json:"file,omitempty"`
 }
 
 var identifierPattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
@@ -47,6 +49,9 @@ var internalTables = map[string]bool{
 	"auth_settings":       true,
 	"auth_users":          true,
 	"auth_sessions":       true,
+	"auth_action_tokens":  true,
+	"file_fields":         true,
+	"file_objects":        true,
 }
 
 func isInternalTable(name string) bool {
@@ -118,8 +123,22 @@ func CreateTable(tableName string, columns []Column) error {
 		strings.Join(parts, ", "),
 	)
 
-	_, err := db.Exec(query)
-	return err
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(query); err != nil {
+		return err
+	}
+	for _, column := range columns {
+		if strings.EqualFold(column.Type, "FILE") {
+			if _, err = tx.Exec("INSERT INTO file_fields(table_name,column_name) VALUES($1,$2)", tableName, column.Name); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
 }
 
 func GetTables() ([]string, error) {
@@ -154,35 +173,59 @@ func GetTables() ([]string, error) {
 	return tables, rows.Err()
 }
 
-func DropTable(tableName string) error {
+func DropTable(tableName string) ([]string, error) {
 	if err := validateIdentifier(tableName); err != nil {
-		return err
+		return nil, err
 	}
 	if isInternalTable(tableName) {
-		return ErrNotFound
+		return nil, ErrNotFound
 	}
 
 	tx, err := db.Begin()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback()
+	if _, err := tx.Exec("LOCK TABLE " + tableSQL(tableName) + " IN ACCESS EXCLUSIVE MODE"); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query("SELECT storage_key FROM file_objects WHERE table_name=$1", tableName)
+	if err != nil {
+		return nil, err
+	}
+	keys := []string{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		keys = append(keys, key)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
 
+	if _, err := tx.Exec("DELETE FROM file_fields WHERE table_name=$1", tableName); err != nil {
+		return nil, err
+	}
 	if _, err := tx.Exec("DELETE FROM collection_sessions WHERE table_name = $1", tableName); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := tx.Exec("DELETE FROM collection_rules WHERE table_name = $1", tableName); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := tx.Exec("DELETE FROM auth_collections WHERE table_name = $1", tableName); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := tx.Exec(
 		"DROP TABLE " + tableSQL(tableName) + " CASCADE",
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return tx.Commit()
+	return keys, tx.Commit()
 }
 
 func GetColumns(tableName string) ([]Column, error) {
@@ -191,7 +234,7 @@ func GetColumns(tableName string) ([]Column, error) {
 	}
 
 	rows, err := db.Query(`
-		SELECT column_name, data_type
+		SELECT column_name, data_type, is_nullable
 		FROM information_schema.columns
 		WHERE table_schema = 'public'
 		AND table_name = $1
@@ -207,10 +250,12 @@ func GetColumns(tableName string) ([]Column, error) {
 	for rows.Next() {
 		var column Column
 
-		if err := rows.Scan(&column.Name, &column.Type); err != nil {
+		var nullable string
+		if err := rows.Scan(&column.Name, &column.Type, &nullable); err != nil {
 			return nil, err
 		}
 
+		column.Required = nullable == "NO"
 		columns = append(columns, column)
 	}
 
@@ -218,7 +263,22 @@ func GetColumns(tableName string) ([]Column, error) {
 		return nil, ErrNotFound
 	}
 
-	return columns, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	fileFields, err := GetFileFields(tableName)
+	if err != nil {
+		return nil, err
+	}
+	for i := range columns {
+		if field, ok := fileFields[columns[i].Name]; ok {
+			columns[i].Type = "FILE"
+			copy := field
+			columns[i].File = &copy
+		}
+	}
+	return columns, nil
 }
 
 func AddColumn(tableName string, column Column) error {
@@ -266,6 +326,13 @@ func AddColumns(tableName string, columns []Column) error {
 		}
 	}
 
+	for _, column := range columns {
+		if strings.EqualFold(column.Type, "FILE") {
+			if _, err := tx.Exec("INSERT INTO file_fields(table_name,column_name) VALUES($1,$2)", tableName, column.Name); err != nil {
+				return err
+			}
+		}
+	}
 	return tx.Commit()
 }
 
@@ -305,6 +372,13 @@ func UpdateColumn(
 	}
 	defer tx.Rollback()
 
+	var fileField bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM file_fields WHERE table_name=$1 AND column_name=$2)", tableName, oldName).Scan(&fileField); err != nil {
+		return err
+	}
+	if fileField && updated.Type != "" && !strings.EqualFold(updated.Type, "FILE") {
+		return fmt.Errorf("%w: file fields cannot be converted to another type", ErrInvalid)
+	}
 	currentName := oldName
 
 	if updated.Name != oldName {
@@ -319,6 +393,9 @@ func UpdateColumn(
 			return err
 		}
 
+		if _, err := tx.Exec("UPDATE file_fields SET column_name=$1 WHERE table_name=$2 AND column_name=$3", updated.Name, tableName, oldName); err != nil {
+			return err
+		}
 		currentName = updated.Name
 	}
 
@@ -342,6 +419,11 @@ func UpdateColumn(
 		}
 	}
 
+	if strings.EqualFold(updated.Type, "FILE") && !fileField {
+		if _, err := tx.Exec("INSERT INTO file_fields(table_name,column_name) VALUES($1,$2)", tableName, currentName); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 
@@ -399,6 +481,11 @@ func AddRow(
 		return 0, ErrNotFound
 	}
 
+	if len(values) == 0 {
+		var id int
+		err := db.QueryRow("INSERT INTO " + tableSQL(tableName) + " DEFAULT VALUES RETURNING id").Scan(&id)
+		return id, err
+	}
 	keys, err := valueKeys(values)
 	if err != nil {
 		return 0, err
@@ -639,6 +726,9 @@ func safeColumnType(value string) (string, error) {
 		strings.Join(strings.Fields(value), " "),
 	)
 
+	if normalized == "FILE" {
+		return "TEXT", nil
+	}
 	if allowedTypes[normalized] ||
 		sizedTypePattern.MatchString(normalized) ||
 		numericTypePattern.MatchString(normalized) {
@@ -656,6 +746,9 @@ func columnDefinition(
 	column Column,
 	seen map[string]bool,
 ) (string, error) {
+	if strings.EqualFold(column.Type, "FILE") && column.Required {
+		return "", fmt.Errorf("%w: file fields must be optional; upload after creating the record", ErrInvalid)
+	}
 	if err := validateIdentifier(column.Name); err != nil {
 		return "", err
 	}
@@ -677,7 +770,11 @@ func columnDefinition(
 		return "", err
 	}
 
-	return quote(column.Name) + " " + columnType, nil
+	definition := quote(column.Name) + " " + columnType
+	if column.Required {
+		definition += " NOT NULL"
+	}
+	return definition, nil
 }
 
 func valueKeys(

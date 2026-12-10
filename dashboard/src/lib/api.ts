@@ -26,7 +26,9 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 		...options,
 		credentials: 'include',
 		headers: {
-			...(options.body ? { 'Content-Type': 'application/json' } : {}),
+			...(options.body && !(options.body instanceof FormData)
+				? { 'Content-Type': 'application/json' }
+				: {}),
 			...options.headers
 		}
 	});
@@ -118,7 +120,35 @@ export const api = {
 		}),
 
 	// --- rows ---
-	getRows: (collection: string) => request<Row[]>(`/api/${encodeURIComponent(collection)}`),
+	getRows: (collection: string, page = 1, q = '', sort = 'id', filter = '') => {
+		const params = new URLSearchParams({
+			envelope: 'true',
+			page: String(page),
+			perPage: '50',
+			sort
+		});
+		if (q) params.set('q', q);
+		if (filter) params.set('filter', filter);
+		return request<{
+			items: Row[];
+			page: number;
+			perPage: number;
+			totalItems: number;
+			totalPages: number;
+		}>(`/api/${encodeURIComponent(collection)}?${params}`);
+	},
+	uploadFile: (collection: string, id: number, column: string, file: File) => {
+		const body = new FormData();
+		body.set('file', file);
+		return request(
+			`/api/${encodeURIComponent(collection)}/${id}/files/${encodeURIComponent(column)}`,
+			{ method: 'POST', body }
+		);
+	},
+	deleteFile: (collection: string, id: number, column: string) =>
+		request(`/api/${encodeURIComponent(collection)}/${id}/files/${encodeURIComponent(column)}`, {
+			method: 'DELETE'
+		}),
 	addRow: (collection: string, values: Row) =>
 		request<{ id: number }>(`/api/${encodeURIComponent(collection)}`, {
 			method: 'POST',

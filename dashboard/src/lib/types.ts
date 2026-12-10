@@ -1,6 +1,8 @@
 export interface Column {
 	name: string;
 	type: string;
+	required?: boolean;
+	file?: { protected: boolean; max_bytes: number; mime_types: string[] };
 }
 
 export interface Admin {
@@ -16,6 +18,7 @@ export interface CollectionRule {
 
 export interface AuthSettings {
 	enabled: boolean;
+	require_email_verification: boolean;
 	allow_registration: boolean;
 	allow_login: boolean;
 	session_ttl_seconds: number;
@@ -26,6 +29,7 @@ export interface AuthUser {
 	id: string;
 	email: string;
 	status: 'active' | 'disabled';
+	email_verified: boolean;
 	metadata: Record<string, unknown>;
 	created_at: string;
 	updated_at: string;
@@ -57,6 +61,7 @@ export type CollectionRuleKind = 'public' | 'authenticated' | 'owner' | 'admin';
 // The fixed column types the backend accepts as-is (internal/db.go's
 // allowedTypes), plus VARCHAR/NUMERIC which take a size/precision argument.
 export const FIXED_COLUMN_TYPES = [
+	'FILE',
 	'TEXT',
 	'INTEGER',
 	'BIGINT',
