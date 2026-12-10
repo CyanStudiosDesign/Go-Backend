@@ -26,12 +26,11 @@ func New(cfg config.EmbeddedConfig) *Cluster {
 		embeddedpostgres.DefaultConfig().
 			Version(V).
 			Port(uint32(cfg.Port)).
-			// Always let the library verify template1, which initdb creates
-			// before any ordinary database (including postgres).
-			// It only creates a custom database when PGDATA is brand new, so
-			// asking it to health-check cfg.Database leaves a reused cluster
-			// stuck until timeout if an earlier first run was interrupted.
-			Database("template1").
+			// postgres exists after initdb and is the library's special case
+			// that skips CREATE DATABASE. Using template1 causes first-run
+			// startup to fail because the library tries to create it again.
+			// Create the application database ourselves for recoverable setup.
+			Database("postgres").
 			Username(cfg.Username).
 			Password(cfg.Password).
 			DataPath(cfg.DataPath).
@@ -70,7 +69,7 @@ func (c *Cluster) Start() error {
 // new and reused clusters.
 func (c *Cluster) ensureDatabase() error {
 	adminDSN := fmt.Sprintf(
-		"host=127.0.0.1 port=%d user=%s password=%s dbname=template1 sslmode=disable",
+		"host=127.0.0.1 port=%d user=%s password=%s dbname=postgres sslmode=disable",
 		c.cfg.Port,
 		c.cfg.Username,
 		c.cfg.Password,
@@ -97,9 +96,7 @@ func (c *Cluster) ensureDatabase() error {
 		return nil
 	}
 
-	// Clone template0 rather than template1. The embedded-postgres health check
-	// leaks its SELECT rows on template1, leaving a session attached long enough
-	// for PostgreSQL to reject template1 as the source of CREATE DATABASE.
+	// Clone the pristine template0, independent of health-check connections.
 	_, err = adminDB.ExecContext(ctx,
 		"CREATE DATABASE "+pq.QuoteIdentifier(c.cfg.Database)+" TEMPLATE template0",
 	)

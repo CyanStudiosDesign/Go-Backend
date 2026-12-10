@@ -36,6 +36,7 @@ type Config struct {
 	Mode Mode
 
 	HTTPPort       int
+	HTTPHost       string
 	AllowedOrigins []string
 	JWTSecret      string
 	JWTTTL         time.Duration
@@ -63,12 +64,15 @@ func Load(fs *flag.FlagSet) (*Config, error) {
 
 	mode := fs.String("mode", envOrDefault("GB_MODE", string(ModeEmbedded)), "database mode: embedded or external")
 	dataDir := fs.String("data-dir", envOrDefault("GB_DATA_DIR", defaultDataDir()), "base directory for the embedded Postgres cluster (contains data/ and runtime/)")
+	pgDataPath := fs.String("pg-data-path", os.Getenv("GB_PG_DATA_PATH"), "optional Postgres data directory override")
+	pgRuntimePath := fs.String("pg-runtime-path", os.Getenv("GB_PG_RUNTIME_PATH"), "optional replaceable Postgres runtime directory override")
 	pgPort := fs.String("pg-port", envOrDefault("GB_PG_PORT", "5433"), "port for the embedded Postgres instance")
 	pgDatabase := fs.String("pg-database", envOrDefault("GB_PG_DATABASE", "app"), "database name for the embedded Postgres instance")
 	pgUsername := fs.String("pg-user", envOrDefault("GB_PG_USER", "postgres"), "username for the embedded Postgres instance")
 	pgPassword := fs.String("pg-password", os.Getenv("GB_PG_PASSWORD"), "password for the embedded Postgres instance (auto-generated and persisted if omitted)")
 	externalDSN := fs.String("external-dsn", os.Getenv("GB_EXTERNAL_DSN"), "Postgres connection string to use when --mode=external")
 	httpPort := fs.String("port", envOrDefault("GB_PORT", "8080"), "HTTP port for the API server")
+	httpHost := fs.String("host", envOrDefault("GB_HOST", "127.0.0.1"), "HTTP bind address; use 0.0.0.0 for remote access")
 	allowedOrigins := fs.String("allowed-origins", envOrDefault("GB_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"), "comma-separated list of origins allowed by CORS")
 	jwtSecret := fs.String("jwt-secret", os.Getenv("GB_JWT_SECRET"), "secret used to sign collection access tokens (auto-generated and persisted if omitted)")
 	jwtTTL := fs.String("jwt-ttl", envOrDefault("GB_JWT_TTL", "24h"), "lifetime of collection access tokens")
@@ -79,6 +83,7 @@ func Load(fs *flag.FlagSet) (*Config, error) {
 
 	cfg := &Config{
 		Mode:           Mode(*mode),
+		HTTPHost:       *httpHost,
 		ExternalDSN:    *externalDSN,
 		AllowedOrigins: splitAndTrim(*allowedOrigins),
 	}
@@ -88,8 +93,8 @@ func Load(fs *flag.FlagSet) (*Config, error) {
 	}
 
 	port, err := strconv.Atoi(*httpPort)
-	if err != nil {
-		return nil, fmt.Errorf("invalid --port %q: %w", *httpPort, err)
+	if err != nil || port < 1 || port > 65535 {
+		return nil, fmt.Errorf("invalid --port %q: use 1–65535", *httpPort)
 	}
 	cfg.HTTPPort = port
 
@@ -121,8 +126,8 @@ func Load(fs *flag.FlagSet) (*Config, error) {
 
 	// Embedded mode from here on.
 	pgPortNum, err := strconv.Atoi(*pgPort)
-	if err != nil {
-		return nil, fmt.Errorf("invalid --pg-port %q: %w", *pgPort, err)
+	if err != nil || pgPortNum < 1 || pgPortNum > 65535 {
+		return nil, fmt.Errorf("invalid --pg-port %q: use 1–65535", *pgPort)
 	}
 
 	password := *pgPassword
@@ -140,6 +145,18 @@ func Load(fs *flag.FlagSet) (*Config, error) {
 		Database:    *pgDatabase,
 		Username:    *pgUsername,
 		Password:    password,
+	}
+	if *pgDataPath != "" {
+		cfg.Embedded.DataPath, err = filepath.Abs(*pgDataPath)
+		if err != nil {
+			return nil, fmt.Errorf("resolving Postgres data path: %w", err)
+		}
+	}
+	if *pgRuntimePath != "" {
+		cfg.Embedded.RuntimePath, err = filepath.Abs(*pgRuntimePath)
+		if err != nil {
+			return nil, fmt.Errorf("resolving Postgres runtime path: %w", err)
+		}
 	}
 
 	return cfg, nil

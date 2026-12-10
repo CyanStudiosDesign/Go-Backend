@@ -9,11 +9,8 @@ import type {
 	Row
 } from './types';
 
-const API_BASE =
-	import.meta.env.VITE_API_BASE ??
-	(typeof window === 'undefined'
-		? 'http://localhost:8080'
-		: `${window.location.protocol}//${window.location.hostname}:8080`);
+// Production uses the Go server's origin. Vite proxies these paths in development.
+const API_BASE = import.meta.env.VITE_API_BASE ?? '';
 
 export class ApiError extends Error {
 	status: number;

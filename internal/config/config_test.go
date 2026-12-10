@@ -3,10 +3,37 @@ package config
 
 import (
 	"encoding/json"
+	"flag"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestCLIInstallationPaths(t *testing.T) {
+	base := t.TempDir()
+	args := os.Args
+	t.Cleanup(func() { os.Args = args })
+	os.Args = []string{"cyan-server", "--mode=embedded", "--host=127.0.0.1", "--port=18080",
+		"--data-dir=" + filepath.Join(base, "data"),
+		"--pg-data-path=" + filepath.Join(base, "data", "postgres"),
+		"--pg-runtime-path=" + filepath.Join(base, "runtime", "postgres")}
+	cfg, err := Load(flag.NewFlagSet("test", flag.ContinueOnError))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HTTPHost != "127.0.0.1" || cfg.HTTPPort != 18080 {
+		t.Fatal("unexpected HTTP address")
+	}
+	if cfg.Embedded.DataPath != filepath.Join(base, "data", "postgres") {
+		t.Fatal("database must use persistent data directory")
+	}
+	if cfg.Embedded.RuntimePath != filepath.Join(base, "runtime", "postgres") {
+		t.Fatal("Postgres binaries must use replaceable runtime directory")
+	}
+	if _, err := os.Stat(filepath.Join(base, "data", "runtime", "credentials.json")); err != nil {
+		t.Fatal("credentials must live under persistent data:", err)
+	}
+}
 
 func TestGeneratedCredentialsPersistTogether(t *testing.T) {
 	dataDir := t.TempDir()

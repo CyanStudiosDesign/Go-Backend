@@ -15,3 +15,8 @@ dashboard/build/
 *.exe
 *.test
 *.out
+
+# Generated release assets and embedded dashboard
+/dist/
+/web/dist/*
+!/web/dist/.keep

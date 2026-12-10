@@ -24,14 +24,20 @@ import (
 )
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
 	fs := flag.NewFlagSet("setup", flag.ExitOnError)
 	seed := fs.Bool("seed", false, "apply db/seed/seed.sql after migrating")
-	adminEmail := fs.String("admin-email", "", "create the first admin non-interactively with this email (requires --admin-password)")
-	adminPassword := fs.String("admin-password", "", "password for --admin-email")
+	adminEmail := fs.String("admin-email", os.Getenv("GB_ADMIN_EMAIL"), "create the first admin non-interactively (or GB_ADMIN_EMAIL)")
+	adminPassword := fs.String("admin-password", os.Getenv("GB_ADMIN_PASSWORD"), "first admin password (prefer GB_ADMIN_PASSWORD to avoid shell history)")
 
 	cfg, err := config.Load(fs)
 	if err != nil {
-		log.Fatal("config: ", err)
+		return fmt.Errorf("config: %w", err)
 	}
 
 	ctx := context.Background()
@@ -40,7 +46,7 @@ func main() {
 
 	result, err := bootstrap.Ensure(ctx, cfg)
 	if err != nil {
-		log.Fatal("bootstrap: ", err)
+		return fmt.Errorf("bootstrap: %w", err)
 	}
 	defer func() {
 		if result.Cluster != nil {
@@ -55,17 +61,18 @@ func main() {
 
 	if *seed {
 		if err := migrate.Seed(ctx, db.DB()); err != nil {
-			log.Fatal("seed: ", err)
+			return fmt.Errorf("seed: %w", err)
 		}
 
 		log.Println("seed applied")
 	}
 
 	if err := ensureAdmin(ctx, *adminEmail, *adminPassword); err != nil {
-		log.Fatal("admin: ", err)
+		return fmt.Errorf("admin: %w", err)
 	}
 
 	log.Println("setup complete")
+	return nil
 }
 
 func ensureAdmin(ctx context.Context, flagEmail, flagPassword string) error {

@@ -6,8 +6,11 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"os"
 	"os/signal"
 	"strconv"
 	"syscall"
@@ -20,12 +23,19 @@ import (
 	"github.com/CyanStudiosDesign/Go-Backend/internal/db"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/handlers"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/projectauth"
+	"github.com/CyanStudiosDesign/Go-Backend/web"
 )
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
 	cfg, err := config.Load(nil)
 	if err != nil {
-		log.Fatal("config: ", err)
+		return fmt.Errorf("config: %w", err)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -35,9 +45,8 @@ func main() {
 
 	result, err := bootstrap.Ensure(ctx, cfg)
 	if err != nil {
-		log.Fatal("bootstrap: ", err)
+		return fmt.Errorf("bootstrap: %w", err)
 	}
-	defer db.Close()
 
 	if result.Cluster != nil {
 		defer func() {
@@ -46,21 +55,25 @@ func main() {
 			}
 		}()
 	}
+	defer db.Close()
 
 	authSvc := auth.New(db.DB())
 	if err := collectionauth.Configure(cfg.JWTSecret, cfg.JWTTTL); err != nil {
-		log.Fatal("collection auth: ", err)
+		return fmt.Errorf("collection auth: %w", err)
 	}
 	projectAuthSvc, err := projectauth.New(db.DB(), cfg.JWTSecret, cfg.JWTTTL)
 	if err != nil {
-		log.Fatal("project auth: ", err)
+		return fmt.Errorf("project auth: %w", err)
 	}
 
 	schema := http.NewServeMux()
 	handlers.SchemaRoutes(schema)
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", handlers.HealthHandler)
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Cyan-Instance", os.Getenv("GB_INSTANCE_ID"))
+		handlers.HealthHandler(w, r)
+	})
 	authSvc.Routes(mux)
 	projectAuthSvc.PublicRoutes(mux)
 	projectAuthSvc.AdminRoutes(mux, authSvc.RequireAuth)
@@ -68,8 +81,9 @@ func main() {
 	handlers.ProtectedAPIRoutes(mux, authSvc, projectAuthSvc)
 	mux.Handle("/tables", authSvc.RequireAuth(schema))
 	mux.Handle("/tables/", authSvc.RequireAuth(schema))
+	mux.Handle("/", web.Handler())
 
-	addr := ":" + strconv.Itoa(cfg.HTTPPort)
+	addr := net.JoinHostPort(cfg.HTTPHost, strconv.Itoa(cfg.HTTPPort))
 
 	srv := &http.Server{
 		Addr:    addr,
@@ -78,14 +92,14 @@ func main() {
 
 	serveErr := make(chan error, 1)
 	go func() {
-		log.Printf("API running at http://localhost%s", addr)
+		log.Printf("Dashboard and API running at http://%s", addr)
 		serveErr <- srv.ListenAndServe()
 	}()
 
 	select {
 	case err := <-serveErr:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatal("server: ", err)
+			return fmt.Errorf("server: %w", err)
 		}
 	case <-ctx.Done():
 		log.Println("shutting down...")
@@ -95,8 +109,10 @@ func main() {
 
 		if err := srv.Shutdown(shutdownCtx); err != nil {
 			log.Println("server shutdown:", err)
+			_ = srv.Close()
 		}
 	}
+	return nil
 }
 
 func cors(allowedOrigins []string, next http.Handler) http.Handler {
