@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -23,6 +24,8 @@ type Column struct {
 	Name     string     `json:"name"`
 	Type     string     `json:"type"`
 	Required bool       `json:"required,omitempty"`
+	Unique   bool       `json:"unique,omitempty"`
+	Default  *string    `json:"default,omitempty"`
 	File     *FileField `json:"file,omitempty"`
 }
 
@@ -31,6 +34,7 @@ var sizedTypePattern = regexp.MustCompile(`^(VARCHAR|CHAR)\([1-9][0-9]{0,4}\)$`)
 var numericTypePattern = regexp.MustCompile(`^NUMERIC\([1-9][0-9]?(,[0-9]{1,2})?\)$`)
 
 var allowedTypes = map[string]bool{
+	"VARCHAR": true, "CHAR": true, "NUMERIC": true, "SMALLINT": true,
 	"TEXT": true, "INTEGER": true, "BIGINT": true, "BOOLEAN": true,
 	"DATE": true, "TIMESTAMP": true, "TIMESTAMPTZ": true,
 	"REAL": true, "DOUBLE PRECISION": true, "JSONB": true, "UUID": true,
@@ -40,6 +44,7 @@ var allowedTypes = map[string]bool{
 // and are hidden from the schema-management and generic CRUD APIs so, e.g.,
 // password hashes and session tokens can never be read through /api/*.
 var internalTables = map[string]bool{
+	"auth_refresh_tokens": true, "signing_key_state": true, "project_settings": true,
 	"schema_migrations":   true,
 	"admin_users":         true,
 	"sessions":            true,
@@ -52,6 +57,7 @@ var internalTables = map[string]bool{
 	"auth_action_tokens":  true,
 	"file_fields":         true,
 	"file_objects":        true,
+	"field_permissions":   true, "managed_constraints": true,
 }
 
 func isInternalTable(name string) bool {
@@ -72,7 +78,10 @@ func ConnectDB(dsn string) error {
 	const maxAttempts = 10
 
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		if err = db.Ping(); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err = db.PingContext(ctx)
+		cancel()
+		if err == nil {
 			return nil
 		}
 
@@ -101,7 +110,7 @@ func Close() error {
 }
 
 func CreateTable(tableName string, columns []Column) error {
-	if err := validateIdentifier(tableName); err != nil {
+	if err := writableTable(tableName); err != nil {
 		return err
 	}
 
@@ -123,7 +132,7 @@ func CreateTable(tableName string, columns []Column) error {
 		strings.Join(parts, ", "),
 	)
 
-	tx, err := db.Begin()
+	tx, err := schemaTx()
 	if err != nil {
 		return err
 	}
@@ -181,7 +190,7 @@ func DropTable(tableName string) ([]string, error) {
 		return nil, ErrNotFound
 	}
 
-	tx, err := db.Begin()
+	tx, err := schemaTx()
 	if err != nil {
 		return nil, err
 	}
@@ -225,54 +234,49 @@ func DropTable(tableName string) ([]string, error) {
 	); err != nil {
 		return nil, err
 	}
+	for _, metadata := range []string{"field_permissions", "managed_constraints"} {
+		if _, err = tx.Exec("DELETE FROM "+quote(metadata)+" WHERE table_name=$1", tableName); err != nil {
+			return nil, err
+		}
+	}
 	return keys, tx.Commit()
 }
 
 func GetColumns(tableName string) ([]Column, error) {
-	if err := validateIdentifier(tableName); err != nil {
+	if err := writableTable(tableName); err != nil {
 		return nil, err
 	}
-
-	rows, err := db.Query(`
-		SELECT column_name, data_type, is_nullable
-		FROM information_schema.columns
-		WHERE table_schema = 'public'
-		AND table_name = $1
-		ORDER BY ordinal_position
-	`, tableName)
+	rows, err := db.Query(`SELECT a.attname,format_type(a.atttypid,a.atttypmod),a.attnotnull,pg_get_expr(d.adbin,d.adrelid),EXISTS(SELECT 1 FROM pg_constraint c WHERE c.conrelid=t.oid AND c.contype='u' AND c.conkey=ARRAY[a.attnum]) FROM pg_attribute a JOIN pg_class t ON t.oid=a.attrelid JOIN pg_namespace n ON n.oid=t.relnamespace LEFT JOIN pg_attrdef d ON d.adrelid=t.oid AND d.adnum=a.attnum WHERE n.nspname='public' AND t.relname=$1 AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum`, tableName)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
-	columns := make([]Column, 0)
-
+	columns := []Column{}
 	for rows.Next() {
 		var column Column
-
-		var nullable string
-		if err := rows.Scan(&column.Name, &column.Type, &nullable); err != nil {
+		var def sql.NullString
+		if err = rows.Scan(&column.Name, &column.Type, &column.Required, &def, &column.Unique); err != nil {
 			return nil, err
 		}
-
-		column.Required = nullable == "NO"
+		if def.Valid && column.Name != "id" {
+			value := def.String
+			column.Default = &value
+		}
 		columns = append(columns, column)
 	}
-
-	if len(columns) == 0 {
-		return nil, ErrNotFound
-	}
-
-	if err := rows.Err(); err != nil {
+	if err = rows.Err(); err != nil {
 		return nil, err
 	}
 	rows.Close()
-	fileFields, err := GetFileFields(tableName)
+	if len(columns) == 0 {
+		return nil, ErrNotFound
+	}
+	fields, err := GetFileFields(tableName)
 	if err != nil {
 		return nil, err
 	}
 	for i := range columns {
-		if field, ok := fileFields[columns[i].Name]; ok {
+		if field, ok := fields[columns[i].Name]; ok {
 			columns[i].Type = "FILE"
 			copy := field
 			columns[i].File = &copy
@@ -286,7 +290,7 @@ func AddColumn(tableName string, column Column) error {
 }
 
 func AddColumns(tableName string, columns []Column) error {
-	if err := validateIdentifier(tableName); err != nil {
+	if err := writableTable(tableName); err != nil {
 		return err
 	}
 
@@ -309,7 +313,7 @@ func AddColumns(tableName string, columns []Column) error {
 		definitions = append(definitions, definition)
 	}
 
-	tx, err := db.Begin()
+	tx, err := schemaTx()
 	if err != nil {
 		return err
 	}
@@ -337,136 +341,23 @@ func AddColumns(tableName string, columns []Column) error {
 }
 
 // UpdateColumn can rename a column, change its type, or do both.
-func UpdateColumn(
-	tableName string,
-	oldName string,
-	updated Column,
-) error {
-	if err := validateIdentifier(tableName); err != nil {
-		return err
+func UpdateColumn(tableName, oldName string, updated Column) error {
+	patch := ColumnPatch{Name: updated.Name, Type: updated.Type, Default: updated.Default}
+	if updated.Required {
+		patch.Required = &updated.Required
 	}
-
-	if err := validateIdentifier(oldName); err != nil {
-		return err
+	if updated.Unique {
+		patch.Unique = &updated.Unique
 	}
-
-	if updated.Name == "" {
-		updated.Name = oldName
-	}
-
-	if err := validateIdentifier(updated.Name); err != nil {
-		return err
-	}
-
-	if strings.EqualFold(oldName, "id") ||
-		strings.EqualFold(updated.Name, "id") {
-		return fmt.Errorf(
-			"%w: the generated id column cannot be changed",
-			ErrInvalid,
-		)
-	}
-
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	var fileField bool
-	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM file_fields WHERE table_name=$1 AND column_name=$2)", tableName, oldName).Scan(&fileField); err != nil {
-		return err
-	}
-	if fileField && updated.Type != "" && !strings.EqualFold(updated.Type, "FILE") {
-		return fmt.Errorf("%w: file fields cannot be converted to another type", ErrInvalid)
-	}
-	currentName := oldName
-
-	if updated.Name != oldName {
-		query := fmt.Sprintf(
-			"ALTER TABLE %s RENAME COLUMN %s TO %s",
-			tableSQL(tableName),
-			quote(oldName),
-			quote(updated.Name),
-		)
-
-		if _, err := tx.Exec(query); err != nil {
-			return err
-		}
-
-		if _, err := tx.Exec("UPDATE file_fields SET column_name=$1 WHERE table_name=$2 AND column_name=$3", updated.Name, tableName, oldName); err != nil {
-			return err
-		}
-		currentName = updated.Name
-	}
-
-	if updated.Type != "" {
-		columnType, err := safeColumnType(updated.Type)
-		if err != nil {
-			return err
-		}
-
-		query := fmt.Sprintf(
-			"ALTER TABLE %s ALTER COLUMN %s TYPE %s USING %s::%s",
-			tableSQL(tableName),
-			quote(currentName),
-			columnType,
-			quote(currentName),
-			columnType,
-		)
-
-		if _, err := tx.Exec(query); err != nil {
-			return err
-		}
-	}
-
-	if strings.EqualFold(updated.Type, "FILE") && !fileField {
-		if _, err := tx.Exec("INSERT INTO file_fields(table_name,column_name) VALUES($1,$2)", tableName, currentName); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+	return PatchColumn(tableName, oldName, patch)
 }
 
-func AddForeignKey(
-	tableName string,
-	columnName string,
-	referenceTable string,
-	referenceColumn string,
-) error {
-	identifiers := []string{
-		tableName,
-		columnName,
-		referenceTable,
-		referenceColumn,
+func AddForeignKey(tableName, columnName, referenceTable, referenceColumn string) error {
+	name := "fk_" + tableName + "_" + columnName
+	if len(name) > 63 {
+		name = name[:63]
 	}
-
-	for _, value := range identifiers {
-		if err := validateIdentifier(value); err != nil {
-			return err
-		}
-	}
-
-	constraint := "fk_" + tableName + "_" + columnName
-
-	if len(constraint) > 63 {
-		constraint = constraint[:63]
-	}
-
-	query := fmt.Sprintf(
-		`ALTER TABLE %s
-		ADD CONSTRAINT %s
-		FOREIGN KEY (%s)
-		REFERENCES %s (%s)
-		ON DELETE CASCADE`,
-		tableSQL(tableName),
-		quote(constraint),
-		quote(columnName),
-		tableSQL(referenceTable),
-		quote(referenceColumn),
-	)
-
-	_, err := db.Exec(query)
-	return err
+	return SetConstraint(tableName, "", Constraint{Name: name, Kind: "foreign_key", Columns: []string{columnName}, ReferenceTable: referenceTable, ReferenceColumns: []string{referenceColumn}, OnDelete: "CASCADE"})
 }
 
 func AddRow(
@@ -710,7 +601,7 @@ func DeleteRow(
 }
 
 func validateIdentifier(value string) error {
-	if !identifierPattern.MatchString(value) {
+	if len(value) > 63 || !identifierPattern.MatchString(value) {
 		return fmt.Errorf(
 			"%w: %q is not a valid name",
 			ErrInvalid,
@@ -771,8 +662,21 @@ func columnDefinition(
 	}
 
 	definition := quote(column.Name) + " " + columnType
+	if column.Default != nil {
+		expression, err := safeDefault(*column.Default)
+		if err != nil {
+			return "", err
+		}
+		if strings.EqualFold(column.Type, "FILE") {
+			return "", fmt.Errorf("%w: FILE columns cannot have defaults", ErrInvalid)
+		}
+		definition += " DEFAULT " + expression
+	}
 	if column.Required {
 		definition += " NOT NULL"
+	}
+	if column.Unique {
+		definition += " UNIQUE"
 	}
 	return definition, nil
 }

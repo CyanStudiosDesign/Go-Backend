@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { auth } from '$lib/auth.svelte';
 	import { collections } from '$lib/collections.svelte';
+	import HealthIndicator from '$lib/components/HealthIndicator.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import NewCollectionModal from '$lib/components/NewCollectionModal.svelte';
 
@@ -78,6 +79,26 @@
 			>
 				<Icon name="shield" class="h-5 w-5" />
 			</a>
+			<a
+				href="/files"
+				title="File manager"
+				aria-label="File manager"
+				class="grid h-9 w-9 place-items-center rounded-lg text-xs hover:bg-gray-100">Files</a
+			>
+			<a
+				href="/settings"
+				title="Project settings"
+				aria-label="Project settings"
+				class="grid h-9 w-9 place-items-center rounded-lg hover:bg-gray-100"
+				><Icon name="gear" class="h-5 w-5" /></a
+			>
+			<a
+				href="/logs"
+				title="Error logs"
+				aria-label="Error logs"
+				class="grid h-9 w-9 place-items-center rounded-lg text-xs hover:bg-gray-100">Logs</a
+			>
+			<HealthIndicator />
 			<button
 				onclick={handleLogout}
 				class="mt-auto grid h-9 w-9 place-items-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-700"

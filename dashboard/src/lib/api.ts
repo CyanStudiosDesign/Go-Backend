@@ -44,6 +44,42 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+	projectHealth: () => request<{ database: string; pool: Record<string, number> }>('/admin/health'),
+	projectSettings: () =>
+		request<{
+			settings: import('./types').ProjectSettings;
+			runtime: Record<string, unknown>;
+			registered_extensions: string[];
+		}>('/admin/settings'),
+	saveProjectSettings: (settings: import('./types').ProjectSettings) =>
+		request('/admin/settings', { method: 'PUT', body: JSON.stringify(settings) }),
+	projectLogs: () => request<Record<string, unknown>[]>('/admin/logs'),
+	managedFiles: (page = 1, q = '', collection = '') =>
+		request<import('./types').FilePage>(
+			`/admin/files?${new URLSearchParams({ page: String(page), q, collection })}`
+		),
+	deleteManagedFile: (id: string) =>
+		request(`/admin/files/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+	getFieldPermissions: (table: string) =>
+		request<import('./types').FieldPermission[]>(`/tables/${encodeURIComponent(table)}/fields`),
+	setFieldPermission: (table: string, column: string, policy: import('./types').FieldPermission) =>
+		request(`/tables/${encodeURIComponent(table)}/fields/${encodeURIComponent(column)}`, {
+			method: 'PUT',
+			body: JSON.stringify(policy)
+		}),
+	getConstraints: (table: string) =>
+		request<import('./types').DatabaseConstraint[]>(
+			`/tables/${encodeURIComponent(table)}/constraints`
+		),
+	saveConstraint: (table: string, constraint: import('./types').DatabaseConstraint, old = '') =>
+		request(
+			`/tables/${encodeURIComponent(table)}/constraints${old ? '/' + encodeURIComponent(old) : ''}`,
+			{ method: old ? 'PUT' : 'POST', body: JSON.stringify(constraint) }
+		),
+	deleteConstraint: (table: string, name: string) =>
+		request(`/tables/${encodeURIComponent(table)}/constraints/${encodeURIComponent(name)}`, {
+			method: 'DELETE'
+		}),
 	// --- auth ---
 	login: (email: string, password: string) =>
 		request<{ message: string }>('/auth/login', {
@@ -105,6 +141,26 @@ export const api = {
 		request('/tables', { method: 'POST', body: JSON.stringify({ name, columns }) }),
 	deleteTable: (name: string) =>
 		request(`/tables/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+	renameTable: (name: string, newName: string) =>
+		request(`/tables/${encodeURIComponent(name)}`, {
+			method: 'PATCH',
+			body: JSON.stringify({ name: newName })
+		}),
+	deleteColumn: (table: string, column: string) =>
+		request(`/tables/${encodeURIComponent(table)}/columns/${encodeURIComponent(column)}`, {
+			method: 'DELETE'
+		}),
+	getIndexes: (table: string) =>
+		request<import('./types').DatabaseIndex[]>(`/tables/${encodeURIComponent(table)}/indexes`),
+	createIndex: (table: string, index: { name: string; columns: string[]; unique: boolean }) =>
+		request(`/tables/${encodeURIComponent(table)}/indexes`, {
+			method: 'POST',
+			body: JSON.stringify(index)
+		}),
+	deleteIndex: (table: string, index: string) =>
+		request(`/tables/${encodeURIComponent(table)}/indexes/${encodeURIComponent(index)}`, {
+			method: 'DELETE'
+		}),
 
 	// --- columns ---
 	getColumns: (table: string) => request<Column[]>(`/tables/${encodeURIComponent(table)}/columns`),
@@ -113,7 +169,18 @@ export const api = {
 			method: 'POST',
 			body: JSON.stringify({ columns })
 		}),
-	updateColumn: (table: string, oldName: string, updated: { name?: string; type?: string }) =>
+	updateColumn: (
+		table: string,
+		oldName: string,
+		updated: {
+			name?: string;
+			type?: string;
+			required?: boolean;
+			unique?: boolean;
+			default?: string;
+			drop_default?: boolean;
+		}
+	) =>
 		request(`/tables/${encodeURIComponent(table)}/columns/${encodeURIComponent(oldName)}`, {
 			method: 'PATCH',
 			body: JSON.stringify(updated)

@@ -1,54 +1,42 @@
 <script lang="ts">
 	import Modal from './Modal.svelte';
-
-	let { collection, onclose }: { collection: string; onclose: () => void } = $props();
-
-	const base =
-		import.meta.env.VITE_API_BASE ??
-		(typeof window === 'undefined' ? 'http://127.0.0.1:8080' : window.location.origin);
-
-	const snippets = [
-		// svelte-ignore state_referenced_locally
-		{
-			label: 'List records (paginated)',
-			code: `curl -b cookies.txt "${base}/api/${collection}?envelope=true&page=1&perPage=20&sort=-id"`
-		},
-		// svelte-ignore state_referenced_locally
-		{
-			label: 'Application-user request',
-			code: `curl "${base}/api/${collection}" -H "Authorization: Bearer $ACCESS_TOKEN"`
-		},
-		// svelte-ignore state_referenced_locally
-		{ label: 'Get one record', code: `curl -b cookies.txt ${base}/api/${collection}/1` },
-		{
-			label: 'Create a record',
-			// svelte-ignore state_referenced_locally
-			code: `curl -b cookies.txt -X POST ${base}/api/${collection} \\\n  -H "Content-Type: application/json" \\\n  -d '{"...": "..."}'`
-		},
-		{
-			label: 'Update a record',
-			// svelte-ignore state_referenced_locally
-			code: `curl -b cookies.txt -X PATCH ${base}/api/${collection}/1 \\\n  -H "Content-Type: application/json" \\\n  -d '{"...": "..."}'`
-		},
-		// svelte-ignore state_referenced_locally
-		{ label: 'Delete a record', code: `curl -b cookies.txt -X DELETE ${base}/api/${collection}/1` }
-	];
+	let {
+		collection,
+		columns = [],
+		onclose
+	}: {
+		collection: string;
+		columns?: import('$lib/types').Column[];
+		onclose: () => void;
+	} = $props();
+	let endpoints = $derived([
+		{ method: 'GET', label: 'List records', path: `/api/${collection}` },
+		{ method: 'POST', label: 'Create record', path: `/api/${collection}` },
+		{ method: 'GET', label: 'Get record', path: `/api/${collection}/{id}` },
+		{ method: 'PATCH', label: 'Update record', path: `/api/${collection}/{id}` },
+		{ method: 'DELETE', label: 'Delete record', path: `/api/${collection}/{id}` },
+		{ method: 'POST', label: 'Bulk CRUD', path: `/api/${collection}/bulk` },
+		...columns
+			.filter((c) => c.type === 'FILE')
+			.flatMap((c) =>
+				['GET', 'POST', 'DELETE'].map((method) => ({
+					method,
+					label: `${c.name} file`,
+					path: `/api/${collection}/{id}/files/${c.name}`
+				}))
+			)
+	]);
 </script>
 
 <Modal title="API Preview" {onclose} width="max-w-lg">
-	<div class="space-y-4">
-		{#each snippets as snippet (snippet.label)}
-			<div>
-				<p class="mb-1 text-xs font-medium text-gray-500">{snippet.label}</p>
-				<pre class="overflow-x-auto rounded-lg bg-gray-900 p-3 text-xs text-gray-100"><code
-						>{snippet.code}</code
-					></pre>
+	<div class="space-y-3">
+		{#each endpoints as endpoint (endpoint.method + endpoint.path)}
+			<div class="rounded-lg border border-gray-200 p-3">
+				<div class="mb-1 flex gap-2 text-xs">
+					<strong>{endpoint.method}</strong><span class="text-gray-500">{endpoint.label}</span>
+				</div>
+				<code class="text-sm break-all">{endpoint.path}</code>
 			</div>
 		{/each}
-		<p class="text-xs text-gray-400">
-			Admin examples use a session cookie from /auth/login. Application users use bearer tokens from
-			/api/auth/login and follow collection permissions. Lists default to 50 records, with a maximum
-			page size of 200.
-		</p>
 	</div>
 </Modal>

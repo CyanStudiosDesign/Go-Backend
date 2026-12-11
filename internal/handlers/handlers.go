@@ -24,9 +24,12 @@ type CreateTableRequest struct {
 }
 
 type AddColumnsRequest struct {
-	Name    string      `json:"name"`
-	Type    string      `json:"type"`
-	Columns []db.Column `json:"columns"`
+	Required bool        `json:"required,omitempty"`
+	Unique   bool        `json:"unique,omitempty"`
+	Default  *string     `json:"default,omitempty"`
+	Name     string      `json:"name"`
+	Type     string      `json:"type"`
+	Columns  []db.Column `json:"columns"`
 }
 
 type RelationshipRequest struct {
@@ -166,8 +169,9 @@ func AddColumnsHandler(
 	if len(request.Columns) == 0 && request.Name != "" {
 		request.Columns = []db.Column{
 			{
-				Name: request.Name,
-				Type: request.Type,
+				Name:     request.Name,
+				Type:     request.Type,
+				Required: request.Required, Unique: request.Unique, Default: request.Default,
 			},
 		}
 	}
@@ -194,13 +198,13 @@ func UpdateColumnHandler(
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
-	var column db.Column
+	var column db.ColumnPatch
 
 	if !httpx.ReadJSON(w, r, &column) {
 		return
 	}
 
-	if column.Name == "" && column.Type == "" {
+	if column.Name == "" && column.Type == "" && column.Required == nil && column.Unique == nil && column.Default == nil && !column.DropDefault {
 		httpx.WriteError(
 			w,
 			http.StatusBadRequest,
@@ -209,7 +213,7 @@ func UpdateColumnHandler(
 		return
 	}
 
-	err := db.UpdateColumn(
+	err := db.PatchColumn(
 		r.PathValue("name"),
 		r.PathValue("column"),
 		column,
@@ -279,8 +283,17 @@ func GetRowsHandler(
 		httpx.WriteError(w, 400, "invalid query string")
 		return
 	}
-	result, err := db.ListRows(r.Context(), r.PathValue("collection"), query, ownerColumn, owner)
+	hidden, err := queryHiddenFields(r)
 	if err != nil {
+		handleError(w, err)
+		return
+	}
+	result, err := db.ListRows(r.Context(), r.PathValue("collection"), query, ownerColumn, owner, hidden)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	if err := readFields(r, result.Items); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -317,6 +330,10 @@ func GetRowHandler(
 		handleError(w, db.ErrNotFound)
 		return
 	}
+	if err := readFields(r, []map[string]any{row}); err != nil {
+		handleError(w, err)
+		return
+	}
 	sanitizeRow(r.PathValue("collection"), row)
 
 	httpx.WriteJSON(w, http.StatusOK, row)
@@ -332,6 +349,10 @@ func AddRowHandler(
 		return
 	}
 	if err := protectOwnership(r, values, true); err != nil {
+		handleError(w, err)
+		return
+	}
+	if err := writeFields(r, values, true); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -374,6 +395,10 @@ func UpdateRowHandler(
 		return
 	}
 	if err := protectOwnership(r, values, false); err != nil {
+		handleError(w, err)
+		return
+	}
+	if err := writeFields(r, values, false); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -509,20 +534,12 @@ func rowOwnedByCaller(r *http.Request, row map[string]any) bool {
 	return fmt.Sprint(value) == fmt.Sprint(current.OwnerValue)
 }
 
-func sanitizeRows(collection string, rows []map[string]any) {
-	if _, err := db.GetAuthCollection(collection); err != nil {
-		return
-	}
+func sanitizeRows(_ string, rows []map[string]any) {
 	for _, row := range rows {
 		delete(row, "password_hash")
 	}
 }
-
-func sanitizeRow(collection string, row map[string]any) {
-	if _, err := db.GetAuthCollection(collection); err == nil {
-		delete(row, "password_hash")
-	}
-}
+func sanitizeRow(_ string, row map[string]any) { delete(row, "password_hash") }
 
 func requestID(
 	w http.ResponseWriter,
@@ -588,7 +605,7 @@ func handleError(
 				"table or column not found",
 			)
 
-		case "42P07",
+		case "2BP01", "55006", "42P07",
 			"42701",
 			"42710",
 			"42830",
@@ -622,9 +639,17 @@ func handleError(
 // Health is intentionally excluded so callers can decide whether it needs
 // auth (it doesn't, in cmd/server).
 func SchemaRoutes(mux *http.ServeMux) {
+	advancedSchemaRoutes(mux)
+	mux.HandleFunc("GET /tables/{name}/fields", GetFieldPermissionsHandler)
+	mux.HandleFunc("PUT /tables/{name}/fields/{column}", SetFieldPermissionHandler)
 	mux.HandleFunc("GET /tables", GetTablesHandler)
 	mux.HandleFunc("POST /tables", CreateTableHandler)
 	mux.HandleFunc("DELETE /tables/{name}", DeleteTableHandler)
+	mux.HandleFunc("PATCH /tables/{name}", RenameTableHandler)
+	mux.HandleFunc("DELETE /tables/{name}/columns/{column}", DeleteColumnHandler)
+	mux.HandleFunc("GET /tables/{name}/indexes", GetIndexesHandler)
+	mux.HandleFunc("POST /tables/{name}/indexes", CreateIndexHandler)
+	mux.HandleFunc("DELETE /tables/{name}/indexes/{index}", DeleteIndexHandler)
 
 	mux.HandleFunc("GET /tables/{name}/columns", GetColumnsHandler)
 	mux.HandleFunc("POST /tables/{name}/columns", AddColumnsHandler)
@@ -649,6 +674,7 @@ func APIRoutes(mux *http.ServeMux) {
 // ProtectedAPIRoutes registers CRUD routes with collection-aware access
 // control on each concrete pattern so path parameters are already resolved.
 func ProtectedAPIRoutes(mux *http.ServeMux, adminAuth *auth.Service, userAuth *projectauth.Service) {
+	mux.Handle("POST /api/{collection}/bulk", bulkRoute(adminAuth, userAuth))
 	mux.Handle("GET /api/{collection}", CollectionAccess(adminAuth, userAuth, http.HandlerFunc(GetRowsHandler)))
 	mux.Handle("POST /api/{collection}", CollectionAccess(adminAuth, userAuth, http.HandlerFunc(AddRowHandler)))
 	mux.Handle("GET /api/{collection}/{id}", CollectionAccess(adminAuth, userAuth, http.HandlerFunc(GetRowHandler)))
@@ -685,6 +711,26 @@ func protectOwnership(r *http.Request, values map[string]any, creating bool) err
 		}
 		if _, supplied := values[rule.OwnerColumn]; supplied {
 			return fmt.Errorf("%w: owner fields are assigned by the server and cannot be submitted", db.ErrInvalid)
+		}
+	}
+	policies, err := db.GetFieldPermissions(r.PathValue("collection"))
+	if err != nil {
+		return err
+	}
+	fieldOwners := map[string]bool{}
+	for _, p := range policies {
+		if p.Read != "owner" && p.Write != "owner" {
+			continue
+		}
+		if fieldOwners[p.OwnerColumn] {
+			continue
+		}
+		fieldOwners[p.OwnerColumn] = true
+		if _, supplied := values[p.OwnerColumn]; supplied {
+			return fmt.Errorf("%w: field owner columns are assigned by the server", db.ErrInvalid)
+		}
+		if creating && current.Authenticated {
+			values[p.OwnerColumn] = current.OwnerValue
 		}
 	}
 	if creating && current.Rule == permissions.RuleOwner {

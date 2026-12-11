@@ -36,3 +36,23 @@ func TestRateLimitSeparatesClientsAndBoundsRequests(t *testing.T) {
 		}
 	}
 }
+
+func TestDisabledLimitAndRetryWindow(t *testing.T) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
+	h := RateLimit(next, 0, time.Second)
+	for i := 0; i < 3; i++ {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+		if w.Code != 204 {
+			t.Fatal("disabled limit blocked")
+		}
+	}
+	h = RateLimit(next, 1, 2*time.Second)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	if w.Code != 429 || w.Header().Get("Retry-After") != "2" {
+		t.Fatalf("unexpected rate response %d %s", w.Code, w.Header().Get("Retry-After"))
+	}
+}

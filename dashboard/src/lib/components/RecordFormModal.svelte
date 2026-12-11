@@ -28,6 +28,22 @@
 			editable.map((c) => [c.name, toInputValue(kindOf(c.type), record?.[c.name])])
 		)
 	);
+	let modes = $state<Record<string, string>>(
+		Object.fromEntries(
+			editable.map((c) => [
+				c.name,
+				record
+					? record[c.name] === null
+						? 'null'
+						: 'value'
+					: c.default !== undefined
+						? 'default'
+						: !c.required
+							? 'null'
+							: 'value'
+			])
+		)
+	);
 	let pendingFiles = $state<Record<string, File>>({});
 	let createdId = $state<number | null>(null);
 	let error = $state('');
@@ -42,11 +58,14 @@
 		try {
 			payload = Object.fromEntries(
 				editable
-					.filter((c) => c.type !== 'FILE')
-					.map((c) => [c.name, fromInputValue(kindOf(c.type), values[c.name])])
+					.filter((c) => c.type !== 'FILE' && modes[c.name] !== 'default')
+					.map((c) => [
+						c.name,
+						modes[c.name] === 'null' ? null : fromInputValue(kindOf(c.type), values[c.name])
+					])
 			);
 		} catch {
-			error = 'One of the JSON fields contains invalid JSON.';
+			error = 'A field contains an invalid value. Check JSON and numeric inputs.';
 			return;
 		}
 
@@ -120,47 +139,61 @@
 								}
 							}}>Remove file</button
 						>{/if}
-				{:else if kind === 'boolean'}
-					<select
-						bind:value={values[col.name]}
-						class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-gray-900 focus:outline-none"
-					>
-						<option value="">N/A</option>
-						<option value="true">True</option>
-						<option value="false">False</option>
-					</select>
-				{:else if kind === 'json'}
-					<textarea
-						bind:value={values[col.name]}
-						rows="4"
-						placeholder="{'{'} {'}'}"
-						class="w-full rounded-lg border border-gray-300 px-3 py-2 font-mono text-sm focus:border-gray-900 focus:outline-none"
-					></textarea>
-				{:else if kind === 'date'}
-					<input
-						type="date"
-						bind:value={values[col.name]}
-						class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-gray-900 focus:outline-none"
-					/>
-				{:else if kind === 'timestamp'}
-					<input
-						type="datetime-local"
-						bind:value={values[col.name]}
-						class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-gray-900 focus:outline-none"
-					/>
-				{:else if kind === 'integer'}
-					<input
-						type="number"
-						step="any"
-						bind:value={values[col.name]}
-						class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-gray-900 focus:outline-none"
-					/>
 				{:else}
-					<input
-						type="text"
-						bind:value={values[col.name]}
-						class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-gray-900 focus:outline-none"
-					/>
+					<select
+						aria-label={`${col.name} value mode`}
+						bind:value={modes[col.name]}
+						class="mb-2 rounded border p-1 text-xs"
+						><option value="value">Value</option>{#if !col.required}<option value="null"
+								>NULL</option
+							>{/if}{#if !record && col.default !== undefined}<option value="default"
+								>Default: {col.default}</option
+							>{/if}</select
+					>
+					{#if modes[col.name] === 'value'}
+						{#if kind === 'boolean'}
+							<select
+								bind:value={values[col.name]}
+								class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-gray-900 focus:outline-none"
+							>
+								<option value="" disabled>Choose</option>
+								<option value="true">True</option>
+								<option value="false">False</option>
+							</select>
+						{:else if kind === 'json'}
+							<textarea
+								bind:value={values[col.name]}
+								rows="4"
+								placeholder="{'{'} {'}'}"
+								class="w-full rounded-lg border border-gray-300 px-3 py-2 font-mono text-sm focus:border-gray-900 focus:outline-none"
+							></textarea>
+						{:else if kind === 'date'}
+							<input
+								type="date"
+								bind:value={values[col.name]}
+								class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-gray-900 focus:outline-none"
+							/>
+						{:else if kind === 'timestamp'}
+							<input
+								type="datetime-local"
+								bind:value={values[col.name]}
+								class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-gray-900 focus:outline-none"
+							/>
+						{:else if kind === 'integer'}
+							<input
+								type="number"
+								step="any"
+								bind:value={values[col.name]}
+								class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-gray-900 focus:outline-none"
+							/>
+						{:else}
+							<input
+								type="text"
+								bind:value={values[col.name]}
+								class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-gray-900 focus:outline-none"
+							/>
+						{/if}
+					{/if}
 				{/if}
 			</label>
 		{/each}

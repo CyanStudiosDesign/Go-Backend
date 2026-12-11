@@ -15,10 +15,11 @@ import (
 )
 
 type access struct {
-	Admin       bool
-	Rule        string
-	OwnerColumn string
-	OwnerValue  any
+	Admin         bool
+	Authenticated bool
+	Rule          string
+	OwnerColumn   string
+	OwnerValue    any
 }
 
 type accessContextKey int
@@ -79,7 +80,14 @@ func collectionAccess(adminAuth *auth.Service, userAuth *projectauth.Service, op
 			httpx.WriteError(w, http.StatusUnauthorized, "admin authentication required")
 			return
 		}
+		if rule == permissions.RulePublic {
+			if user, err := userAuth.Validate(r.Context(), projectauth.BearerToken(r)); err == nil {
+				granted.OwnerValue = user.ID
+				granted.Authenticated = true
+			}
+		}
 		if rule != permissions.RulePublic {
+			granted.Authenticated = true
 			if user, err := userAuth.Validate(r.Context(), projectauth.BearerToken(r)); err == nil {
 				granted.OwnerValue = user.ID
 			} else {

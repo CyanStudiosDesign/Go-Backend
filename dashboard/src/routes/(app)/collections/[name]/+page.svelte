@@ -86,7 +86,9 @@
 	}
 
 	function displayValue(kind: string, value: unknown): string {
-		if (value === null || value === undefined || value === '') return 'N/A';
+		if (value === null) return 'NULL';
+		if (value === undefined) return '—';
+		if (value === '') return '""';
 		if (kind === 'file') return value ? 'Attached file' : 'N/A';
 		if (kind === 'boolean') return value ? 'True' : 'False';
 		if (kind === 'json') return typeof value === 'string' ? value : JSON.stringify(value);
@@ -297,6 +299,10 @@
 			{columns}
 			onclose={() => (showColumnsModal = false)}
 			onchanged={load}
+			onrenamed={(newName: string) => {
+				showColumnsModal = false;
+				goto(`/collections/${encodeURIComponent(newName)}`);
+			}}
 			ondeleted={() => {
 				showColumnsModal = false;
 				goto('/');
@@ -306,7 +312,7 @@
 {/if}
 
 {#if showApiPreview}
-	<ApiPreviewModal collection={name} onclose={() => (showApiPreview = false)} />
+	<ApiPreviewModal collection={name} {columns} onclose={() => (showApiPreview = false)} />
 {/if}
 
 {#if showPermissionsModal}

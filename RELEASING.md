@@ -155,3 +155,131 @@ up to 50 MiB. Setting `protected:false` deliberately makes that field's download
 of collection read rules. Uploaded bytes live in `<GB_DATA_DIR>/uploads`, included in full data snapshots.
 External database deployments still need persistent local upload storage; multi-instance file sharing
 is not implemented. File-field renames update metadata; changing them to another column type is rejected.
+
+## Collection schema and API tools
+
+Dashboard → collection → columns now supports renaming collections, removing or
+renaming columns, nullable/required fields, unique constraints, safe SQL defaults,
+ordinary multi-column btree indexes, and structured unique/foreign-key/check
+constraints. The generated integer primary key is immutable. Constraint replacement
+is transactional: invalid existing data leaves the old constraint intact. Foreign
+keys support NO ACTION, RESTRICT, CASCADE, SET NULL, and SET DEFAULT actions.
+CHECK editing accepts one column compared with a literal using =, <>, <, <=, >,
+>=, IS NULL, or IS NOT NULL; arbitrary SQL/exclusion constraints are not accepted.
+A default is a SQL literal (e.g. `'draft'`, `0`, `true`, `'{}'::jsonb), `now()`,
+`CURRENT_TIMESTAMP`, `CURRENT_DATE`, or `gen_random_uuid()`. Clear it to remove.
+Record forms distinguish explicit NULL, empty string, and omitted/default values.
+
+Admin endpoints:
+
+- `PATCH /tables/{name}`: `{ "name": "new_name" }`.
+- `PATCH /tables/{name}/columns/{column}`: optional name, type, required, unique,
+  default (SQL expression string), or `drop_default: true`.
+- `DELETE /tables/{name}/columns/{column}`; ownership/identity columns must first
+  be released from their access/auth rules. Generated id cannot be removed.
+- `GET/POST /tables/{name}/indexes`, `DELETE /tables/{name}/indexes/{name}`.
+  Creation accepts name, columns, unique; constraint indexes are managed through
+  constraints instead.
+- `GET/POST /tables/{name}/constraints`, `PUT/DELETE /tables/{name}/constraints/{name}`.
+  Unique: `{ "name":"unique_email", "kind":"unique", "columns":["email"] }`.
+  Foreign key: kind `foreign_key`, columns, reference_table, reference_columns,
+  optional on_delete/on_update. Check: kind `check`,
+  `"check": {"column":"price","operator":">=","value":0}`.
+- `GET /tables/schema`, `POST /tables/schema/diff` (target schema body),
+  `POST /tables/schema/apply` with schema, current_hash from diff, and optional
+  allow_destructive. The complete schema is authoritative: omitted collections
+  and columns are removed only with destructive permission. No rename inference.
+  Apply uses one transaction and rejects a stale current_hash. Back up before
+  applying. Unknown SQL checks/advanced indexes are exported with warnings and
+  block apply rather than being silently rewritten. App auth identity changes
+  must use the auth API before exporting. Records, users, secrets and file bytes
+  are not in a schema export; use full backup for recovery.
+
+Field permissions are further restrictions on collection access, configured in the
+column editor or `PUT /tables/{name}/fields/{column}` with read/write values
+`inherit`, `public`, `authenticated`, `owner`, or `admin`; GET the `/fields` endpoint
+to list. Owner rules require owner_column. Read rules remove inaccessible fields
+from single/list/bulk responses. Filtering and sorting inaccessible fields are
+rejected; full-text search excludes them. Owner-field query/write access requires
+a collection owner rule on the same owner column. File access respects field
+permissions even when the file itself is marked public. Admins retain schema and
+record access. Password hashes are always protected.
+
+`POST /api/{collection}/bulk` accepts an operation (`create`, `read`, `update`,
+`delete`) and 1–100 items. Create items contain values; read/delete items contain
+id; update items contain both. A batch uses one operation and one transaction:
+validation, access, ownership, or constraint failures roll back the entire batch.
+The response is `{operation,count,items}` (records for read, IDs otherwise). The
+same collection operation rules apply; deletion also cleans associated files.
+Request body limit remains 1 MiB and bulk database work has a 10-second deadline.
+
+Rate limiting uses the connecting peer IP, without trusting forwarded headers:
+`GB_API_RATE_LIMIT=300`, `GB_AUTH_RATE_LIMIT=30`, and
+`GB_RATE_LIMIT_WINDOW_SECONDS=60`. A zero count disables that limiter. API limits
+cover `/api/*`; the separate auth budget covers login/registration/recovery
+requests. Health checks remain exempt. 429 responses include Retry-After seconds.
+These limits are per process; a multi-instance deployment needs shared limits at
+its ingress. Reverse proxies should apply per-client limits themselves.
+
+## Operations and extensions
+
+Database pooling is bounded by `GB_DB_MAX_OPEN` (20, minimum 2),
+`GB_DB_MAX_IDLE` (5), `GB_DB_LIFETIME` (30m), and `GB_DB_IDLE_TIME` (5m).
+Restart after changing these environment values. Connections have bounded startup
+probes. `/admin/health` reports database connectivity and live pool statistics;
+the dashboard health indicator refreshes every 30 seconds.
+
+The dashboard now has Files (central searchable/paginated metadata browser,
+download, delete and matching storage totals), Settings (project name, maintenance
+mode and extension configuration), and Logs (latest retained errors). Uploads
+remain associated with collection records. Admin APIs are `/admin/files`,
+`DELETE /admin/files/{file-id}`, `GET/PUT /admin/settings`, `GET /admin/health`, and
+`GET /admin/logs`; all require the dashboard admin session. Maintenance mode blocks
+non-admin app data routes, while authentication, health and admin access remain
+available. Settings persist in Postgres and are included in full backups.
+
+App login now returns `refresh_token` and `refresh_expires_at` in addition to the
+access token. `POST /api/auth/refresh` accepts `{"refresh_token":"..."}` and returns
+a new access/refresh pair. Store the replacement atomically and serialize refresh
+requests in your client: each refresh token can be used once. Replaying a consumed
+token revokes its entire session, including its replacement tokens. Only SHA-256
+hashes of refresh tokens are stored. Logout, session revocation, user disablement,
+password recovery, and key rotation also prevent refreshing affected sessions.
+`POST /api/auth/logout-all` revokes all sessions for the bearer-token user.
+`GB_REFRESH_TTL` defaults to 720h (absolute lifetime, not sliding). Access tokens
+keep their configured session TTL; refresh does not extend the original refresh
+expiry. Existing clients can continue using access tokens without refresh.
+
+Server application/request logs use JSON and persist to `data/logs/server.jsonl`,
+rotated at approximately 2 MiB with one previous file. Dashboard logs show up to
+200 retained ERROR entries. Bodies, authorization headers and query strings are
+not logged. Embedded PostgreSQL diagnostics still appear separately in the CLI's
+process log. Startup failures before logger initialization go to stderr.
+
+Supported custom builds import `pkg/backend` and `pkg/extensions` rather than
+editing the stock server. See `examples/custom-server/main.go`:
+
+```sh
+go build -o cyan-server ./examples/custom-server
+```
+
+An extension implements `Name() string` and `Register(*extensions.App) error` and
+calls `extensions.Register` before `backend.Run`. `app.Handle(method,path,access,
+handler)` mounts under `/api/custom/<extension-name>`. Explicit access values are
+`extensions.Public`, `extensions.Authenticated`, or `extensions.Admin`; empty
+access defaults to admin. `extensions.UserID(r.Context())` identifies an app user
+on authenticated routes. `app.DB` exposes the shared pool and `app.Config()` reads
+current extension JSON. The extension owns its business validation and row-level
+checks. Do not put secrets in dashboard-visible extension configuration.
+
+Extensions are disabled until enabled in Settings, for example:
+
+```json
+{"greeting":{"enabled":true,"config":{"message":"Hello"}}}
+```
+
+Configuration/enabled changes apply on the next request. Adding Go code requires
+rebuilding a custom server. This is a compile-time extension interface, not a
+runtime loader for arbitrary Go files or a sandbox. Custom releases must retain
+compatible setup binaries; keep your custom build source under version control
+and use `--binary-dir` when upgrading it so a stock release does not replace it.

@@ -14,7 +14,10 @@ export function kindOf(dataType: string): ColumnKind {
 	if (t === 'boolean') return 'boolean';
 	if (t === 'date') return 'date';
 	if (t.startsWith('timestamp')) return 'timestamp';
-	if (['integer', 'bigint', 'smallint', 'real', 'double precision', 'numeric'].includes(t)) {
+	if (
+		t.startsWith('numeric(') ||
+		['integer', 'bigint', 'smallint', 'real', 'double precision', 'numeric'].includes(t)
+	) {
 		return 'integer';
 	}
 	if (t === 'jsonb' || t === 'json') return 'json';
@@ -43,7 +46,10 @@ const CANONICAL: Record<string, string> = {
 };
 
 export function canonicalType(dataType: string): string {
-	return CANONICAL[dataType.toLowerCase()] ?? dataType.toUpperCase();
+	return (
+		CANONICAL[dataType.toLowerCase()] ??
+		dataType.toUpperCase().replace('CHARACTER VARYING', 'VARCHAR').replace('CHARACTER(', 'CHAR(')
+	);
 }
 
 export function toInputValue(kind: ColumnKind, value: unknown): string {
@@ -58,7 +64,7 @@ export function toInputValue(kind: ColumnKind, value: unknown): string {
 
 // Throws on invalid JSON for kind "json" — callers should catch it.
 export function fromInputValue(kind: ColumnKind, raw: string): unknown {
-	if (raw === '') return null;
+	if (raw === '' && kind !== 'text') throw new Error('Enter a value or choose NULL');
 	if (kind === 'boolean') return raw === 'true';
 	if (kind === 'json') return JSON.parse(raw);
 

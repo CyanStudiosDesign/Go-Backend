@@ -35,6 +35,12 @@ func Ensure(ctx context.Context, cfg *config.Config) (*Result, error) {
 		return nil, fmt.Errorf("connecting to postgres: %w", err)
 	}
 
+	if cfg.PoolMaxOpen > 0 {
+		db.DB().SetMaxOpenConns(cfg.PoolMaxOpen)
+		db.DB().SetMaxIdleConns(cfg.PoolMaxIdle)
+		db.DB().SetConnMaxLifetime(cfg.PoolLifetime)
+		db.DB().SetConnMaxIdleTime(cfg.PoolIdleTime)
+	}
 	if err := migrate.Apply(ctx, db.DB()); err != nil {
 		result.stopClusterOnError()
 		return nil, fmt.Errorf("applying migrations: %w", err)

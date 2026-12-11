@@ -80,8 +80,16 @@ func SetFileField(table, column string, field FileField) error {
 	if kind != "text" {
 		return fmt.Errorf("%w: file fields require a TEXT column", ErrInvalid)
 	}
-	_, err := db.Exec(`INSERT INTO file_fields(table_name,column_name,protected,max_bytes,mime_types) VALUES($1,$2,$3,$4,$5) ON CONFLICT(table_name,column_name) DO UPDATE SET protected=EXCLUDED.protected,max_bytes=EXCLUDED.max_bytes,mime_types=EXCLUDED.mime_types`, table, column, field.Protected, field.MaxBytes, pq.Array(field.MIMETypes))
-	return err
+	tx, err := schemaTx()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`INSERT INTO file_fields(table_name,column_name,protected,max_bytes,mime_types) VALUES($1,$2,$3,$4,$5) ON CONFLICT(table_name,column_name) DO UPDATE SET protected=EXCLUDED.protected,max_bytes=EXCLUDED.max_bytes,mime_types=EXCLUDED.mime_types`, table, column, field.Protected, field.MaxBytes, pq.Array(field.MIMETypes))
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func CurrentFile(table, column string, id int, ownerColumn string, owner any) (*FileObject, error) {
@@ -112,7 +120,7 @@ func CurrentFile(table, column string, id int, ownerColumn string, owner any) (*
 }
 
 // ReplaceFile locks the record and rechecks ownership inside the transaction.
-func ReplaceFile(ctx context.Context, table, column string, id int, file *FileObject, ownerColumn string, owner any) (string, error) {
+func ReplaceFile(ctx context.Context, table, column string, id int, file *FileObject, ownerColumn string, owner any, expected ...string) (string, error) {
 	if err := validateIdentifier(table); err != nil {
 		return "", err
 	}
@@ -143,6 +151,9 @@ func ReplaceFile(ctx context.Context, table, column string, id int, file *FileOb
 	}
 	if err != nil {
 		return "", err
+	}
+	if len(expected) > 0 && expected[0] != "" && (!previous.Valid || previous.String != expected[0]) {
+		return "", fmt.Errorf("%w: file changed; refresh the file list", ErrInvalid)
 	}
 	oldKey := ""
 	if previous.Valid && uuidValue.MatchString(previous.String) {

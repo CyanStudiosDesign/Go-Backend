@@ -1,8 +1,10 @@
 package httpx
 
 import (
+	"math"
 	"net"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -10,6 +12,9 @@ import (
 // RateLimit uses peer IPs; forwarded headers are not trusted. A reverse proxy
 // should also apply per-client limits when multiple clients share its peer IP.
 func RateLimit(next http.Handler, burst int, interval time.Duration) http.Handler {
+	if burst <= 0 {
+		return next
+	}
 	type entry struct {
 		count int
 		until time.Time
@@ -41,7 +46,7 @@ func RateLimit(next http.Handler, burst int, interval time.Duration) http.Handle
 		}
 		mu.Unlock()
 		if blocked {
-			w.Header().Set("Retry-After", "60")
+			w.Header().Set("Retry-After", strconv.Itoa(int(math.Max(1, math.Ceil(time.Until(e.until).Seconds())))))
 			WriteError(w, http.StatusTooManyRequests, "too many requests; try again later")
 			return
 		}

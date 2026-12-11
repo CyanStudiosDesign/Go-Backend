@@ -33,7 +33,13 @@ type EmbeddedConfig struct {
 }
 
 type Config struct {
-	Mode Mode
+	Mode         Mode
+	DataDir      string
+	PoolMaxOpen  int
+	PoolMaxIdle  int
+	PoolLifetime time.Duration
+	PoolIdleTime time.Duration
+	RefreshTTL   time.Duration
 
 	HTTPPort       int
 	HTTPHost       string
@@ -41,6 +47,9 @@ type Config struct {
 	AllowedOrigins []string
 	JWTSecret      string
 	JWTTTL         time.Duration
+	APIRateLimit   int
+	AuthRateLimit  int
+	RateWindow     time.Duration
 
 	Embedded    EmbeddedConfig
 	ExternalDSN string
@@ -78,6 +87,14 @@ func Load(fs *flag.FlagSet) (*Config, error) {
 	jwtSecret := fs.String("jwt-secret", os.Getenv("GB_JWT_SECRET"), "secret used to sign collection access tokens (auto-generated and persisted if omitted)")
 	jwtTTL := fs.String("jwt-ttl", envOrDefault("GB_JWT_TTL", "24h"), "lifetime of collection access tokens")
 
+	apiLimit := fs.Int("api-rate-limit", envInt("GB_API_RATE_LIMIT", 300), "API requests per peer per window; 0 disables")
+	authLimit := fs.Int("auth-rate-limit", envInt("GB_AUTH_RATE_LIMIT", 30), "Auth requests per peer per window; 0 disables")
+	window := fs.Int("rate-window-seconds", envInt("GB_RATE_LIMIT_WINDOW_SECONDS", 60), "Rate limit window in seconds")
+	maxOpen := fs.Int("db-max-open", envInt("GB_DB_MAX_OPEN", 20), "Maximum open database connections (minimum 2)")
+	maxIdle := fs.Int("db-max-idle", envInt("GB_DB_MAX_IDLE", 5), "Maximum idle database connections")
+	lifetime := fs.String("db-lifetime", envOrDefault("GB_DB_LIFETIME", "30m"), "Database connection lifetime")
+	idleTime := fs.String("db-idle-time", envOrDefault("GB_DB_IDLE_TIME", "5m"), "Idle connection lifetime")
+	refreshTTL := fs.String("refresh-ttl", envOrDefault("GB_REFRESH_TTL", "720h"), "Absolute refresh session lifetime")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		return nil, err
 	}
@@ -93,6 +110,12 @@ func Load(fs *flag.FlagSet) (*Config, error) {
 		return nil, fmt.Errorf("invalid --mode %q: must be %q or %q", *mode, ModeEmbedded, ModeExternal)
 	}
 
+	if *apiLimit < 0 || *authLimit < 0 || *window < 1 {
+		return nil, fmt.Errorf("rate limits must be nonnegative and window positive")
+	}
+	cfg.APIRateLimit = *apiLimit
+	cfg.AuthRateLimit = *authLimit
+	cfg.RateWindow = time.Duration(*window) * time.Second
 	port, err := strconv.Atoi(*httpPort)
 	if err != nil || port < 1 || port > 65535 {
 		return nil, fmt.Errorf("invalid --port %q: use 1–65535", *httpPort)
@@ -104,11 +127,29 @@ func Load(fs *flag.FlagSet) (*Config, error) {
 		return nil, fmt.Errorf("invalid --jwt-ttl %q: must be a positive duration", *jwtTTL)
 	}
 	cfg.JWTTTL = ttl
+	if *maxOpen < 2 || *maxIdle < 0 || *maxIdle > *maxOpen {
+		return nil, fmt.Errorf("database pool requires max-open>=2 and 0<=max-idle<=max-open")
+	}
+	cfg.PoolMaxOpen = *maxOpen
+	cfg.PoolMaxIdle = *maxIdle
+	cfg.PoolLifetime, err = time.ParseDuration(*lifetime)
+	if err != nil || cfg.PoolLifetime <= 0 {
+		return nil, fmt.Errorf("invalid database lifetime")
+	}
+	cfg.PoolIdleTime, err = time.ParseDuration(*idleTime)
+	if err != nil || cfg.PoolIdleTime <= 0 {
+		return nil, fmt.Errorf("invalid database idle time")
+	}
+	cfg.RefreshTTL, err = time.ParseDuration(*refreshTTL)
+	if err != nil || cfg.RefreshTTL < 5*time.Minute || cfg.RefreshTTL > 8760*time.Hour {
+		return nil, fmt.Errorf("refresh TTL must be between 5 minutes and 365 days")
+	}
 
 	absDataDir, err := filepath.Abs(*dataDir)
 	if err != nil {
 		return nil, fmt.Errorf("resolving data dir: %w", err)
 	}
+	cfg.DataDir = absDataDir
 	cfg.FilesDir = filepath.Join(absDataDir, "uploads")
 
 	cfg.JWTSecret = *jwtSecret
@@ -278,4 +319,15 @@ func splitAndTrim(s string) []string {
 		}
 	}
 	return out
+}
+
+func envInt(key string, fallback int) int {
+	if value, ok := os.LookupEnv(key); ok {
+		n, err := strconv.Atoi(value)
+		if err != nil {
+			return -1
+		}
+		return n
+	}
+	return fallback
 }

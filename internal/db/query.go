@@ -189,10 +189,14 @@ func positiveOption(q url.Values, name string, fallback, max int) (int, error) {
 	return n, nil
 }
 
-func ListRows(ctx context.Context, table string, q url.Values, ownerColumn string, owner any) (*Page, error) {
+func ListRows(ctx context.Context, table string, q url.Values, ownerColumn string, owner any, hidden ...map[string]bool) (*Page, error) {
 	specs, err := fields(table)
 	if err != nil {
 		return nil, err
+	}
+	blocked := map[string]bool{}
+	if len(hidden) > 0 {
+		blocked = hidden[0]
 	}
 	for key, values := range q {
 		if len(values) != 1 {
@@ -241,7 +245,7 @@ func ListRows(ctx context.Context, table string, q url.Values, ownerColumn strin
 		sort.Strings(keys)
 		for _, key := range keys {
 			f, ok := specs[key]
-			if !ok || key == "password_hash" || len(filters[key]) != 1 {
+			if !ok || blocked[key] || key == "password_hash" || len(filters[key]) != 1 {
 				return nil, fmt.Errorf("%w: invalid filter field or operator", ErrInvalid)
 			}
 			for op, value := range filters[key] {
@@ -301,7 +305,7 @@ func ListRows(ctx context.Context, table string, q url.Values, ownerColumn strin
 		alternatives := []string{}
 		parameter := bind("%" + escapeLike(search) + "%")
 		for name, f := range specs {
-			if name != "password_hash" && (f.kind == "text" || f.kind == "character varying") {
+			if !blocked[name] && name != "password_hash" && (f.kind == "text" || f.kind == "character varying") {
 				alternatives = append(alternatives, quote(name)+" ILIKE "+parameter)
 			}
 		}
@@ -322,7 +326,7 @@ func ListRows(ctx context.Context, table string, q url.Values, ownerColumn strin
 				direction = " DESC"
 				part = part[1:]
 			}
-			if _, ok := specs[part]; !ok || part == "password_hash" || seen[part] {
+			if _, ok := specs[part]; !ok || blocked[part] || part == "password_hash" || seen[part] {
 				return nil, ErrInvalid
 			}
 			seen[part] = true

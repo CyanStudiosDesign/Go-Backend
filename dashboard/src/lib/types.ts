@@ -2,7 +2,18 @@ export interface Column {
 	name: string;
 	type: string;
 	required?: boolean;
+	unique?: boolean;
+	default?: string;
 	file?: { protected: boolean; max_bytes: number; mime_types: string[] };
+}
+
+export interface DatabaseIndex {
+	name: string;
+	columns: string[];
+	unique: boolean;
+	primary: boolean;
+	constraint: boolean;
+	definition?: string;
 }
 
 export interface Admin {
@@ -83,3 +94,44 @@ export const COLLECTION_RULE_KINDS: CollectionRuleKind[] = [
 	'owner',
 	'admin'
 ];
+
+export interface FieldPermission {
+	column: string;
+	read: string;
+	write: string;
+	owner_column?: string;
+}
+export interface DatabaseConstraint {
+	name: string;
+	kind: string;
+	columns?: string[];
+	reference_table?: string;
+	reference_columns?: string[];
+	on_delete?: string;
+	on_update?: string;
+	check?: { column: string; operator: string; value?: unknown };
+	definition?: string;
+}
+
+export interface ProjectSettings {
+	name: string;
+	maintenance_mode: boolean;
+	extensions: Record<string, { enabled: boolean; config: unknown }>;
+}
+export interface ManagedFile {
+	id: string;
+	collection: string;
+	column: string;
+	record_id: number;
+	filename: string;
+	mime_type: string;
+	size: number;
+	created_at: string;
+}
+export interface FilePage {
+	items: ManagedFile[];
+	page: number;
+	perPage: number;
+	totalItems: number;
+	totalBytes: number;
+}

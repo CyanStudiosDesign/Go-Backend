@@ -55,7 +55,18 @@ func FileRoutes(mux *http.ServeMux, admin *auth.Service, users *projectauth.Serv
 			handleError(w, err)
 			return
 		}
-		if field.Protected {
+		policies, err := db.GetFieldPermissions(r.PathValue("collection"))
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		restricted := false
+		for _, p := range policies {
+			if p.Column == r.PathValue("column") && p.Read != "inherit" && p.Read != "public" {
+				restricted = true
+			}
+		}
+		if field.Protected || restricted {
 			collectionAccess(admin, users, "read", http.HandlerFunc(s.download)).ServeHTTP(w, r)
 		} else {
 			s.download(w, r)
@@ -93,6 +104,9 @@ func SetFileFieldHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *fileService) upload(w http.ResponseWriter, r *http.Request) {
+	if !checkFileField(w, r, true) {
+		return
+	}
 	id, ok := requestID(w, r)
 	if !ok {
 		return
@@ -189,6 +203,9 @@ func (s *fileService) upload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *fileService) download(w http.ResponseWriter, r *http.Request) {
+	if !checkFileField(w, r, false) {
+		return
+	}
 	id, ok := requestID(w, r)
 	if !ok {
 		return
@@ -225,6 +242,9 @@ func (s *fileService) download(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *fileService) remove(w http.ResponseWriter, r *http.Request) {
+	if !checkFileField(w, r, true) {
+		return
+	}
 	id, ok := requestID(w, r)
 	if !ok {
 		return
@@ -234,7 +254,7 @@ func (s *fileService) remove(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	previous, err := db.ReplaceFile(r.Context(), r.PathValue("collection"), r.PathValue("column"), id, nil, ownerColumn, owner)
+	previous, err := db.ReplaceFile(r.Context(), r.PathValue("collection"), r.PathValue("column"), id, nil, ownerColumn, owner, r.PathValue("file"))
 	if err != nil {
 		handleError(w, err)
 		return

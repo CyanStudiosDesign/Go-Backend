@@ -18,7 +18,7 @@ func Handler() http.Handler {
 	root, _ := fs.Sub(assets, "dist")
 	files := http.FileServer(http.FS(root))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		for _, prefix := range []string{"/api", "/auth", "/tables", "/health"} {
+		for _, prefix := range []string{"/admin", "/api", "/auth", "/tables", "/health"} {
 			if r.URL.Path == prefix || strings.HasPrefix(r.URL.Path, prefix+"/") {
 				http.NotFound(w, r)
 				return

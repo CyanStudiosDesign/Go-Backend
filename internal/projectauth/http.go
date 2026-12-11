@@ -63,11 +63,20 @@ func (s *Service) loginHandler(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, err)
 		return
 	}
+	refresh, refreshExpiry, err := s.issueRefresh(r.Context(), token)
+	if err != nil {
+		_ = s.Logout(r.Context(), token)
+		writeAuthError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"access_token": token,
-		"token_type":   "bearer",
-		"expires_at":   expiresAt,
-		"user":         user,
+		"access_token":       token,
+		"refresh_token":      refresh,
+		"refresh_expires_at": refreshExpiry,
+		"token_type":         "bearer",
+		"expires_at":         expiresAt,
+		"user":               user,
 	})
 }
 
@@ -205,6 +214,8 @@ func (s *Service) listAdminSessionsHandler(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Service) PublicRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/auth/refresh", s.refreshHandler)
+	mux.HandleFunc("POST /api/auth/logout-all", s.logoutAllHandler)
 	mux.HandleFunc("POST /api/auth/password/reset/request", s.emailRequestHandler("reset"))
 	mux.HandleFunc("POST /api/auth/password/reset/confirm", s.emailConfirmHandler("reset"))
 	mux.HandleFunc("POST /api/auth/email/verification/request", s.emailRequestHandler("verify"))

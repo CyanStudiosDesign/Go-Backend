@@ -46,6 +46,7 @@ type Service struct {
 	db         *sql.DB
 	secret     []byte
 	defaultTTL time.Duration
+	refreshTTL time.Duration
 	mailer     Mailer
 	publicURL  string
 	emailOnce  sync.Once

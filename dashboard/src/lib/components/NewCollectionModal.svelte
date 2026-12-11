@@ -6,10 +6,7 @@
 	import { collections } from '$lib/collections.svelte';
 	import type { Column } from '$lib/types';
 
-	let {
-		onclose,
-		oncreated
-	}: { onclose: () => void; oncreated: (name: string) => void } = $props();
+	let { onclose, oncreated }: { onclose: () => void; oncreated: (name: string) => void } = $props();
 
 	let name = $state('');
 	let cols = $state<Column[]>([{ name: '', type: 'TEXT' }]);
@@ -36,7 +33,10 @@
 
 		busy = true;
 		try {
-			await api.createTable(name.trim(), columns);
+			await api.createTable(
+				name.trim(),
+				columns.map((c) => ({ ...c, default: c.default?.trim() || undefined }))
+			);
 			await collections.refresh();
 			oncreated(name.trim());
 		} catch (err) {
@@ -79,6 +79,15 @@
 						>
 							<Icon name="close" class="h-4 w-4" />
 						</button>
+					</div>
+					<div class="flex flex-wrap gap-3 text-xs">
+						<label><input type="checkbox" bind:checked={col.required} /> Required (not NULL)</label
+						><label><input type="checkbox" bind:checked={col.unique} /> Unique</label><input
+							aria-label="Default"
+							bind:value={col.default}
+							placeholder="SQL default (optional)"
+							class="rounded border p-1"
+						/>
 					</div>
 				{/each}
 			</div>

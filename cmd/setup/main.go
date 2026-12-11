@@ -37,6 +37,7 @@ func run() error {
 	if len(os.Args) == 2 && os.Args[1] == "--runtime-info" {
 		return json.NewEncoder(os.Stdout).Encode(map[string]any{
 			"upgradeProtocol": 1,
+			"secretRotation":  1,
 			"configVersion":   1,
 			"postgresMajor":   strings.Split(string(pgcluster.V), ".")[0],
 		})

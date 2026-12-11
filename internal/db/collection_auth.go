@@ -154,13 +154,21 @@ func SetCollectionRule(tableName, operation, rule, ownerColumn string) error {
 		owner = ownerColumn
 	}
 
-	_, err := db.Exec(`
+	tx, err := schemaTx()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`
 		INSERT INTO collection_rules (table_name, operation, rule, owner_column)
 		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (table_name, operation) DO UPDATE
 		SET rule = EXCLUDED.rule, owner_column = EXCLUDED.owner_column
 	`, tableName, operation, rule, owner)
-	return err
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // GetCollectionRule returns one configured table operation rule.
