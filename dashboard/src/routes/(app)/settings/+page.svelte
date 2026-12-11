@@ -1,4 +1,6 @@
 <script lang="ts">
+	import ThemeToggle from '$lib/components/ThemeToggle.svelte';
+	import Icon from '$lib/components/Icon.svelte';
 	import { onMount } from 'svelte';
 	import { api } from '$lib/api';
 	import type { ProjectSettings } from '$lib/types';
@@ -41,45 +43,200 @@
 	}
 </script>
 
-<svelte:head><title>Project settings · Cyan</title></svelte:head>
-<div class="mx-auto max-w-3xl space-y-6 p-8">
-	<h1 class="text-2xl font-semibold">Project settings</h1>
-	{#if error}<p class="rounded bg-red-50 p-3 text-red-700">{error}</p>{/if}
-	{#if settings}<form onsubmit={save} class="space-y-5 rounded-xl border bg-white p-6">
-			<label class="block text-sm"
-				>Project name<input
-					bind:value={settings.name}
-					required
-					maxlength="100"
-					class="mt-2 block w-full rounded border p-2"
-				/></label
-			><label class="block text-sm"
-				><input type="checkbox" bind:checked={settings.maintenance_mode} /> Maintenance mode — pauses
-				app data APIs for non-admins</label
-			><label class="block text-sm"
-				>Extensions<textarea
-					bind:value={extensions}
-					rows="9"
-					class="mt-2 block w-full rounded border p-2 font-mono text-xs"></textarea></label
-			>
-			<p class="text-xs text-gray-500">
-				Registered in this build: {registered.join(', ') || 'none'}. Each entry uses an extension
-				name and {'{'}"enabled": true, "config": {'{'}{'}'}{'}'}. Configuration is visible to
-				project admins; keep secrets in environment variables.
-			</p>
-			<button disabled={busy} class="rounded bg-gray-900 px-4 py-2 text-sm text-white"
-				>{busy ? 'Saving…' : 'Save settings'}</button
-			>{#if message}<p class="text-sm text-green-700">{message}</p>{/if}
+<svelte:head><title>Settings · Cyan</title></svelte:head>
+<div class="page-container settings-page">
+	<header class="page-header">
+		<div>
+			<p class="eyebrow">Configuration</p>
+			<h1 class="page-title mt-2">Project Settings</h1>
+			<p class="page-description">A few details that make this workspace yours.</p>
+		</div>
+	</header>
+	{#if error}<p class="notice mb-5" role="alert">{error}</p>{/if}
+	{#if settings}<form onsubmit={save}>
+			<section class="panel">
+				<div class="panel-heading">
+					<h2>General</h2>
+					<Icon name="gear" class="h-4 w-4 text-gray-500" />
+				</div>
+				<div class="settings-row">
+					<label for="project-name"
+						><strong>Project Name</strong><span>The name displayed in your workspace.</span></label
+					><input id="project-name" bind:value={settings.name} required maxlength="100" />
+				</div>
+				<div class="settings-row">
+					<span
+						><strong>Display Appearance</strong><span>Switch between dark and light themes.</span
+						></span
+					><ThemeToggle />
+				</div>
+				<label class="settings-row"
+					><span
+						><strong>Maintenance Mode</strong><span
+							>Pause app data access while you make changes. Admin access stays available.</span
+						></span
+					><input
+						type="checkbox"
+						role="switch"
+						class="switch"
+						bind:checked={settings.maintenance_mode}
+					/></label
+				>
+			</section>
+			<section class="panel mt-6">
+				<div class="panel-heading">
+					<div>
+						<h2>Extensions</h2>
+						<p class="mt-1 text-xs text-gray-500">Configure custom features in this backend.</p>
+					</div>
+					<span class="badge">{registered.length} registered</span>
+				</div>
+				<div class="settings-section-body">
+					{#if registered.length}<div class="extension-labels">
+							{#each registered as extension}<span class="badge"
+									><Icon name="code" class="h-3 w-3" />{extension}</span
+								>{/each}
+						</div>{:else}<p class="text-sm text-gray-500">
+							No custom extensions in this build.
+						</p>{/if}
+					<details class="mt-3">
+						<summary>Edit Extension Configuration</summary><label
+							for="extension-config"
+							class="sr-only">Extension configuration JSON</label
+						><textarea
+							id="extension-config"
+							bind:value={extensions}
+							rows="9"
+							class="configuration-editor"></textarea>
+						<p class="mt-3 text-xs text-gray-500">
+							Each extension accepts an enabled flag and a config object. Keep credentials in
+							environment variables.
+						</p>
+					</details>
+				</div>
+			</section>
+			<div class="settings-save">
+				<span aria-live="polite">{message ? 'Changes saved.' : ''}</span><button
+					disabled={busy}
+					class="btn primary">{busy ? 'Saving…' : 'Save Changes'}</button
+				>
+			</div>
 		</form>{/if}
-	<div class="rounded-xl border bg-white p-6">
-		<h2 class="mb-3 font-medium">Runtime configuration</h2>
-		<p class="mb-3 text-xs text-gray-500">
-			Change these through the CLI environment manager, then restart the backend.
-		</p>
-		{#each Object.entries(runtime) as [key, value]}<div
-				class="flex justify-between border-b py-2 text-sm"
-			>
-				<span>{key}</span><code>{String(value)}</code>
+	<section class="panel mt-7">
+		<div class="panel-heading">
+			<div>
+				<h2>Runtime</h2>
+				<p class="mt-1 text-xs text-gray-500">
+					Managed through your CLI environment settings. Restart to apply changes.
+				</p>
+			</div>
+			<Icon name="activity" class="h-4 w-4 text-gray-500" />
+		</div>
+		{#each Object.entries(runtime) as [key, value]}<div class="runtime-row">
+				<span>{key.replaceAll('_', ' ')}</span><code>{String(value)}</code>
 			</div>{/each}
-	</div>
+	</section>
 </div>
+
+<style>
+	.settings-page {
+		max-width: 960px;
+	}
+	.settings-row {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 24px;
+		padding: 24px;
+		border-bottom: 1px solid var(--separator);
+	}
+	.settings-row:last-child {
+		border-bottom: 0;
+	}
+	.settings-row strong {
+		display: block;
+		font-size: var(--text-sm);
+		font-weight: 550;
+	}
+	.settings-row label > span,
+	.settings-row > span > span {
+		display: block;
+		font-size: var(--text-xs);
+		color: var(--secondary);
+		margin-top: 5px;
+		max-width: 390px;
+		line-height: 1.6;
+	}
+	.settings-row input:not([type='checkbox']) {
+		padding: 8px 11px;
+		width: 230px;
+	}
+	.settings-section-body {
+		padding: 20px 24px;
+	}
+	.extension-labels {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.configuration-editor {
+		width: 100%;
+		padding: 14px;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		line-height: 1.8;
+		background: var(--canvas);
+		resize: vertical;
+	}
+	.settings-save {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		padding-top: 22px;
+	}
+	.settings-save > span {
+		font-size: var(--text-xs);
+		color: var(--success);
+	}
+	.runtime-row {
+		display: flex;
+		justify-content: space-between;
+		padding: 14px 24px;
+		border-bottom: 1px solid var(--separator);
+		font-size: var(--text-xs);
+	}
+	.runtime-row > span {
+		color: var(--secondary);
+		text-transform: capitalize;
+	}
+	.runtime-row:last-child {
+		border-bottom: 0;
+	}
+	@media (max-width: 760px) {
+		.settings-row {
+			padding: 20px;
+			align-items: flex-start;
+			gap: 16px;
+		}
+		.settings-row:has(input:not([type='checkbox'])) {
+			flex-direction: column;
+		}
+		.settings-row input:not([type='checkbox']) {
+			width: 100%;
+		}
+		.settings-section-body {
+			padding: 20px;
+		}
+		.runtime-row {
+			padding: 14px 20px;
+			gap: 20px;
+		}
+		.runtime-row > span {
+			max-width: 60%;
+		}
+		.runtime-row code {
+			text-align: right;
+		}
+	}
+</style>

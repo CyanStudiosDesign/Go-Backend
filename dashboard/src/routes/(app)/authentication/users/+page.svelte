@@ -66,7 +66,7 @@
 	}
 </script>
 
-<svelte:head><title>Authentication users · Go-Backend Admin</title></svelte:head>
+<svelte:head><title>Authentication users · Cyan</title></svelte:head>
 
 <div class="mx-auto max-w-6xl p-8">
 	<div>
@@ -92,7 +92,9 @@
 				value="disabled">Disabled</option
 			>
 		</select>
-		<button class="rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white">Search</button>
+		<button class="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-fg"
+			>Search</button
+		>
 	</form>
 	{#if error}<p class="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>{/if}
 	<div class="mt-5 overflow-hidden rounded-xl border border-gray-200 bg-white">

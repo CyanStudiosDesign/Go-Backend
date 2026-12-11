@@ -30,7 +30,7 @@
 		success = '';
 		try {
 			settings = await api.updateAuthSettings(settings);
-			success = 'Authentication settings saved.';
+			success = 'Sign-in Settings saved.';
 		} catch (err) {
 			error = err instanceof ApiError ? err.message : 'Unable to save settings';
 		} finally {
@@ -39,10 +39,10 @@
 	}
 </script>
 
-<svelte:head><title>Authentication settings · Go-Backend Admin</title></svelte:head>
+<svelte:head><title>Sign-in Settings · Cyan</title></svelte:head>
 
 <div class="mx-auto max-w-3xl p-8">
-	<h1 class="text-2xl font-semibold text-gray-900">Authentication settings</h1>
+	<h1 class="text-2xl font-semibold text-gray-900">Sign-in Settings</h1>
 	<p class="mt-1 text-sm text-gray-500">These settings apply to every end user in this project.</p>
 
 	{#if loading}
@@ -62,7 +62,7 @@
 						>Disabling blocks end-user registration and token validation without deleting users.</span
 					></span
 				>
-				<input type="checkbox" bind:checked={settings.enabled} class="mt-1 h-4 w-4" />
+				<input type="checkbox" role="switch" bind:checked={settings.enabled} class="switch" />
 			</label>
 			<hr class="border-gray-100" />
 			<label class="flex items-start justify-between gap-6">
@@ -71,7 +71,12 @@
 						class="text-xs text-gray-500">Controls the email/password registration endpoint.</span
 					></span
 				>
-				<input type="checkbox" bind:checked={settings.allow_registration} class="mt-1 h-4 w-4" />
+				<input
+					type="checkbox"
+					role="switch"
+					bind:checked={settings.allow_registration}
+					class="switch"
+				/>
 			</label>
 			<label class="flex items-start justify-between gap-6">
 				<span
@@ -80,7 +85,7 @@
 						>Existing sessions remain stored, but new sign-ins can be paused.</span
 					></span
 				>
-				<input type="checkbox" bind:checked={settings.allow_login} class="mt-1 h-4 w-4" />
+				<input type="checkbox" role="switch" bind:checked={settings.allow_login} class="switch" />
 			</label>
 			<label class="flex items-start justify-between gap-6">
 				<span
@@ -91,8 +96,9 @@
 				>
 				<input
 					type="checkbox"
+					role="switch"
 					bind:checked={settings.require_email_verification}
-					class="mt-1 h-4 w-4"
+					class="switch"
 				/>
 			</label>
 			<p class="text-xs text-gray-500">
@@ -124,8 +130,8 @@
 			<button
 				type="submit"
 				disabled={saving}
-				class="rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-				>{saving ? 'Saving...' : 'Save settings'}</button
+				class="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-fg disabled:opacity-50"
+				>{saving ? 'Saving...' : 'Save Changes'}</button
 			>
 		</form>
 	{/if}

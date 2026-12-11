@@ -102,12 +102,14 @@
 	}
 </script>
 
-<Modal title={record ? `Edit record #${record.id}` : 'New record'} {onclose} width="max-w-lg">
+<Modal title={record ? `Edit record #${record.id}` : 'New Record'} {onclose} width="max-w-lg">
 	<form onsubmit={submit} class="space-y-3">
 		{#each editable as col (col.name)}
 			{@const kind = kindOf(col.type)}
-			<label class="block">
-				<span class="mb-1 block text-sm font-medium text-gray-700">{col.name}</span>
+			<div class="record-field">
+				<span class="field-title"
+					>{col.name}{#if col.required}<span class="required-label">Required</span>{/if}</span
+				>
 
 				{#if kind === 'file'}
 					<input
@@ -153,6 +155,7 @@
 					{#if modes[col.name] === 'value'}
 						{#if kind === 'boolean'}
 							<select
+								aria-label={col.name}
 								bind:value={values[col.name]}
 								class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-gray-900 focus:outline-none"
 							>
@@ -162,6 +165,7 @@
 							</select>
 						{:else if kind === 'json'}
 							<textarea
+								aria-label={col.name}
 								bind:value={values[col.name]}
 								rows="4"
 								placeholder="{'{'} {'}'}"
@@ -170,12 +174,14 @@
 						{:else if kind === 'date'}
 							<input
 								type="date"
+								aria-label={col.name}
 								bind:value={values[col.name]}
 								class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-gray-900 focus:outline-none"
 							/>
 						{:else if kind === 'timestamp'}
 							<input
 								type="datetime-local"
+								aria-label={col.name}
 								bind:value={values[col.name]}
 								class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-gray-900 focus:outline-none"
 							/>
@@ -183,19 +189,21 @@
 							<input
 								type="number"
 								step="any"
+								aria-label={col.name}
 								bind:value={values[col.name]}
 								class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-gray-900 focus:outline-none"
 							/>
 						{:else}
 							<input
 								type="text"
+								aria-label={col.name}
 								bind:value={values[col.name]}
 								class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-gray-900 focus:outline-none"
 							/>
 						{/if}
 					{/if}
 				{/if}
-			</label>
+			</div>
 		{/each}
 
 		{#if error}
@@ -225,7 +233,7 @@
 				<button
 					type="submit"
 					disabled={busy}
-					class="rounded-lg bg-gray-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50"
+					class="rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-fg hover:bg-primary-hover disabled:opacity-50"
 				>
 					{busy ? 'Saving...' : 'Save'}
 				</button>
@@ -242,3 +250,60 @@
 		oncancel={() => (confirmingDelete = false)}
 	/>
 {/if}
+
+<style>
+	.record-field {
+		display: grid;
+		grid-template-columns: 1fr auto;
+		align-items: center;
+		gap: 12px 16px;
+		border-bottom: 1px solid var(--separator);
+		padding: 8px 0 18px;
+	}
+	.record-field:last-of-type {
+		border-bottom: 0;
+	}
+	.field-title {
+		font-size: var(--text-sm);
+		font-weight: 550;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.required-label {
+		font-size: var(--text-xs);
+		font-weight: 400;
+		color: var(--secondary);
+	}
+	.record-field > select {
+		font-size: var(--text-xs);
+		min-height: 28px;
+		margin: 0;
+		background: var(--surface-secondary);
+		max-width: 220px;
+		padding: 4px 7px;
+	}
+	.record-field > input,
+	.record-field > textarea,
+	.record-field > a,
+	.record-field > span:not(.field-title) {
+		grid-column: 1/-1;
+	}
+	.record-field > input,
+	.record-field > textarea {
+		padding: 10px 12px;
+		font-size: var(--text-sm);
+	}
+	.record-field > input[type='file'] {
+		grid-column: 1/-1;
+	}
+	@media (max-width: 760px) {
+		.record-field > select {
+			min-height: 44px;
+			max-width: 180px;
+		}
+		.record-field {
+			column-gap: 12px;
+		}
+	}
+</style>

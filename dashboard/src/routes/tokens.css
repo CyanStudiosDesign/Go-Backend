@@ -1,0 +1,315 @@
+@import 'tailwindcss';
+
+@theme {
+	/* ─────────────────────────────────────────
+     BACKGROUNDS
+     bg-canvas        → page root background
+     bg-surface        → cards, panels, sidebars
+     bg-subtle         → hover tints, striped rows, divider fills
+     bg-inverse        → dark sections, inverted hero blocks
+     bg-disabled       → disabled input / button background
+  ───────────────────────────────────────── */
+	--color-canvas: #ffffff;
+	--color-surface: #f7fbfc;
+	--color-subtle: #edf7f9;
+	--color-inverse: #041a20;
+	--color-disabled: #eaf2f4;
+
+	/* ─────────────────────────────────────────
+     OVERLAY / SCRIM
+     bg-overlay        → modal backdrop, drawer scrim
+     bg-overlay-subtle → image overlays, video scrims, hover tints on media
+  ───────────────────────────────────────── */
+	--color-overlay: rgb(0 0 0 / 0.5);
+	--color-overlay-subtle: rgb(0 0 0 / 0.2);
+
+	/* ─────────────────────────────────────────
+     FOREGROUND (TEXT)
+     text-fg           → primary body copy
+     text-fg-muted     → secondary / helper text, captions
+     text-fg-subtle    → disabled labels, placeholders, timestamps
+     text-fg-inverse   → text on dark / inverse backgrounds
+  ───────────────────────────────────────── */
+	--color-fg: #09090b;
+	--color-fg-muted: #52525b;
+	--color-fg-subtle: #a1a1aa;
+	--color-fg-inverse: #ffffff;
+
+	/* ─────────────────────────────────────────
+     BRAND — PRIMARY
+     bg-primary        → filled CTA buttons, active nav indicators
+     bg-primary-hover  → hover state on filled primary buttons
+     text-primary      → text links styled with brand color (use color-link for regular links)
+     border-primary    → active tab underlines, focus accents
+     text-primary-fg   → text ON a filled primary background (e.g. button label)
+  ───────────────────────────────────────── */
+	--color-primary: #18181b;
+	--color-primary-hover: #27272a;
+	--color-primary-fg: #ffffff;
+
+	/* ─────────────────────────────────────────
+     BRAND — SECONDARY
+     bg-secondary        → secondary buttons, badge fills, tag backgrounds
+     bg-secondary-hover  → hover state on secondary buttons
+     text-secondary-fg   → text ON a filled secondary background
+  ───────────────────────────────────────── */
+	--color-secondary: #0081a3;
+	--color-secondary-hover: #006982;
+	--color-secondary-fg: #ffffff;
+
+	/* ─────────────────────────────────────────
+     LINKS
+     text-link       → anchor tags, inline text links
+     text-link-hover → hover state on text links
+     (keep separate from primary so theming a brand color never breaks links)
+  ───────────────────────────────────────── */
+	--color-link: #00718f;
+	--color-link-hover: #005f75;
+
+	/* ─────────────────────────────────────────
+     BORDERS
+     border-base     → default input borders, card outlines, dividers
+     border-strong   → focus rings, active input borders
+     border-disabled → disabled input / select borders
+  ───────────────────────────────────────── */
+	--color-border: #d6e6ea;
+	--color-border-strong: #0081a3;
+	--color-border-disabled: #e6eff1;
+
+	/* ─────────────────────────────────────────
+     SEMANTIC TRIPLETS
+     Each semantic color has three roles:
+       base    → icon color, border accent        e.g. text-success, border-success
+       subtle  → soft background tint             e.g. bg-success-subtle  (use on banners, toasts, alerts)
+       strong  → readable text on that tint       e.g. text-success-strong
+  ───────────────────────────────────────── */
+	--color-success: #10b981;
+	--color-success-subtle: #ecfdf5;
+	--color-success-strong: #065f46;
+
+	--color-warning: #f59e0b;
+	--color-warning-subtle: #fffbeb;
+	--color-warning-strong: #92400e;
+
+	--color-danger: #ef4444;
+	--color-danger-subtle: #fef2f2;
+	--color-danger-strong: #991b1b;
+
+	--color-info: #3b82f6;
+	--color-info-subtle: #eff6ff;
+	--color-info-strong: #1e40af;
+
+	/* ─────────────────────────────────────────
+     SKELETON / LOADING
+     bg-skeleton-base  → base fill of skeleton placeholder blocks
+     bg-skeleton-shine → shimmer highlight color (use in CSS @keyframes)
+     Example:
+       <div className="bg-skeleton-base animate-pulse rounded-md" />
+  ───────────────────────────────────────── */
+	--color-skeleton-base: #e4e4e7;
+	--color-skeleton-shine: #f4f4f5;
+
+	/* ─────────────────────────────────────────
+     FOCUS RING
+     Use .focus-ring-visible on every interactive element
+     The ring color and offset are consumed by the utility class below
+  ───────────────────────────────────────── */
+	--ring: #0081a3;
+	--ring-offset: 2px;
+
+	/* ─────────────────────────────────────────
+     SPACING — 8pt grid
+     Use Tailwind spacing classes (p-4, gap-6, mt-8) wherever possible.
+     Reference these as var(--spacing-*) only when writing raw CSS,
+     e.g. inside @layer components or inline styles.
+     Scale: 4 · 8 · 12 · 16 · 24 · 32 · 48 · 64 · 80 · 96 · 128
+  ───────────────────────────────────────── */
+	--spacing-1: 4px; /* p-1  gap-1  mt-1  */
+	--spacing-2: 8px; /* p-2  gap-2  mt-2  */
+	--spacing-3: 12px; /* p-3  gap-3  mt-3  */
+	--spacing-4: 16px; /* p-4  gap-4  mt-4  */
+	--spacing-6: 24px; /* p-6  gap-6  mt-6  */
+	--spacing-8: 32px; /* p-8  gap-8  mt-8  */
+	--spacing-12: 48px; /* p-12 gap-12 mt-12 */
+	--spacing-16: 64px; /* p-16 gap-16 mt-16 */
+	--spacing-20: 80px; /* p-20 gap-20 mt-20 — section vertical padding */
+	--spacing-24: 96px; /* p-24 gap-24 mt-24 — hero vertical padding     */
+	--spacing-32: 128px; /* p-32 gap-32 mt-32 — full-bleed section gaps   */
+
+	/* ─────────────────────────────────────────
+     TYPOGRAPHY — FONT FAMILIES
+     font-sans  → all UI text (default)
+     font-mono  → code blocks, IDs, prices, data tables, input[type=number]
+  ───────────────────────────────────────── */
+	--font-sans: 'Inter', system-ui, sans-serif;
+	--font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, monospace;
+
+	/* ─────────────────────────────────────────
+     TYPOGRAPHY — FONT SIZES
+     text-xs      → badges, labels, legal copy        (12px)
+     text-sm      → captions, table cells, helper text (14px)
+     text-base    → body copy                          (16px)
+     text-lg      → card titles, subheadings           (20px)
+     text-xl      → section headings                   (24px)
+     text-2xl     → page titles, feature headings      (32px)
+     text-3xl     → large hero subheadings             (40px)
+     text-display → hero headlines, big marketing copy (56px)
+  ───────────────────────────────────────── */
+	--text-xs: 0.75rem; /* text-xs      */
+	--text-sm: 0.875rem; /* text-sm      */
+	--text-base: 1rem; /* text-base    */
+	--text-lg: 1.25rem; /* text-lg      */
+	--text-xl: 1.5rem; /* text-xl      */
+	--text-2xl: 2rem; /* text-2xl     */
+	--text-3xl: 2.5rem; /* text-3xl     */
+	--text-display: 3.5rem; /* text-display */
+
+	/* ─────────────────────────────────────────
+     TYPOGRAPHY — FONT WEIGHTS
+     font-normal   → body copy, descriptions     font-normal
+     font-medium   → labels, UI emphasis         font-medium
+     font-semibold → subheadings, card titles    font-semibold
+     font-bold     → display headings, price tags, CTAs  font-bold
+  ───────────────────────────────────────── */
+	--font-weight-normal: 400; /* font-normal   */
+	--font-weight-medium: 500; /* font-medium   */
+	--font-weight-semibold: 600; /* font-semibold */
+	--font-weight-bold: 700; /* font-bold     */
+
+	/* ─────────────────────────────────────────
+     TYPOGRAPHY — LINE HEIGHTS
+     leading-none   → single-line UI: buttons, badges, table cells  (1.0)
+     leading-tight  → headings, display text                         (1.25)
+     leading-snug   → card titles, short labels                      (1.4)
+     leading-normal → body copy, descriptions                        (1.6)
+     leading-display → oversized hero headlines                      (1.05)
+  ───────────────────────────────────────── */
+	--leading-none: 1; /* leading-none    */
+	--leading-tight: 1.25; /* leading-tight   */
+	--leading-snug: 1.4; /* leading-snug    */
+	--leading-normal: 1.6; /* leading-normal  */
+	--leading-display: 1.05; /* leading-display */
+
+	/* ─────────────────────────────────────────
+     BORDER RADIUS
+     rounded-radius → default component radius         rounded-radius
+     rounded-sm     → chips, tags, small badges        rounded-sm
+     rounded-md     → inputs, buttons, dropdowns       rounded-md
+     rounded-lg     → cards, modals, panels            rounded-lg
+     rounded-full   → pill buttons, avatars, dots      rounded-full
+  ───────────────────────────────────────── */
+	--radius: 12px; /* use as var(--radius) in raw CSS */
+	--radius-radius: var(--radius); /* rounded-radius */
+	--radius-sm: 4px; /* rounded-sm   */
+	--radius-md: 8px; /* rounded-md   */
+	--radius-lg: 12px; /* rounded-lg   */
+	--radius-full: 9999px; /* rounded-full */
+
+	/* ─────────────────────────────────────────
+     SHADOWS
+     shadow-none → explicit reset (overrides inherited shadow)  shadow-none
+     shadow-sm   → cards, input fields, small dropdowns         shadow-sm
+     shadow-md   → floating panels, popovers, date pickers      shadow-md
+     shadow-lg   → modals, drawers, command palettes            shadow-lg
+  ───────────────────────────────────────── */
+	--shadow-none: none;
+	--shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.08);
+	--shadow-md: 0 4px 16px 0 rgb(0 0 0 / 0.1);
+	--shadow-lg: 0 8px 32px 0 rgb(0 0 0 / 0.14), 0 2px 8px 0 rgb(0 0 0 / 0.08);
+
+	/* ─────────────────────────────────────────
+     Z-INDEX — semantic layers
+     Always use these instead of raw numbers.
+     z-base     → default in-flow elements
+     z-sticky   → sticky headers, nav bars
+     z-dropdown → menus, selects, autocomplete
+     z-popover  → tooltips, popovers, date pickers
+     z-modal    → dialogs, drawers, sheets
+     z-toast    → notifications, snackbars (always on top)
+  ───────────────────────────────────────── */
+	--z-base: 0; /* z-[var(--z-base)]     */
+	--z-sticky: 100; /* z-[var(--z-sticky)]   */
+	--z-dropdown: 200; /* z-[var(--z-dropdown)] */
+	--z-popover: 300; /* z-[var(--z-popover)]  */
+	--z-modal: 400; /* z-[var(--z-modal)]    */
+	--z-toast: 500; /* z-[var(--z-toast)]    */
+}
+
+/* ─────────────────────────────────────────
+   DARK THEME
+   Only overrides values that change in dark mode.
+   Spacing, radius, z-index, font stacks stay the same.
+   Apply by setting data-theme="dark" on <html>.
+───────────────────────────────────────── */
+[data-theme='dark'] {
+	/* Backgrounds */
+	--color-canvas: #07090a;
+	--color-surface: #0c1012;
+	--color-subtle: #121719;
+	--color-inverse: #ffffff;
+	--color-disabled: #191e20;
+
+	/* Overlay — stronger in dark mode so scrims are still visible */
+	--color-overlay: rgb(0 0 0 / 0.7);
+	--color-overlay-subtle: rgb(0 0 0 / 0.35);
+
+	/* Foreground */
+	--color-fg: #ffffff;
+	--color-fg-muted: rgb(255 255 255 / 0.65);
+	--color-fg-subtle: rgb(255 255 255 / 0.4);
+	--color-fg-inverse: #09090b;
+
+	/* Brand */
+	--color-primary: #ffffff;
+	--color-primary-hover: #f4f4f5;
+	--color-primary-fg: #000000;
+	--color-secondary: #0081a3;
+	--color-secondary-hover: #009bc3;
+	--color-secondary-fg: #ffffff;
+
+	/* Links */
+	--color-link: #54cce9;
+	--color-link-hover: #8adef1;
+
+	/* Borders */
+	--color-border: rgb(255 255 255 / 0.12);
+	--color-border-strong: #33b9d8;
+	--color-border-disabled: rgb(255 255 255 / 0.05);
+
+	/* Semantic */
+	--color-success: #4ade80;
+	--color-success-subtle: #052e16;
+	--color-success-strong: #bbf7d0;
+
+	--color-warning: #fbbf24;
+	--color-warning-subtle: #1c1200;
+	--color-warning-strong: #fef08a;
+
+	--color-danger: #f87171;
+	--color-danger-subtle: #1f0707;
+	--color-danger-strong: #fecaca;
+
+	--color-info: #60a5fa;
+	--color-info-subtle: #0a1628;
+	--color-info-strong: #bfdbfe;
+
+	/* Skeleton — more visible on dark surfaces */
+	--color-skeleton-base: rgb(255 255 255 / 0.05);
+	--color-skeleton-shine: rgb(255 255 255 / 0.1);
+
+	/* Focus ring */
+	--ring: #33b9d8;
+
+	/* Shadows — higher alpha so elevation reads on dark backgrounds */
+	--shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.3);
+	--shadow-md: 0 4px 16px 0 rgb(0 0 0 / 0.4);
+	--shadow-lg: 0 8px 32px 0 rgb(0 0 0 / 0.5), 0 2px 8px 0 rgb(0 0 0 / 0.3);
+}
+
+/* ─────────────────────────────────────────
+   FOCUS RING UTILITY
+   Add focus-ring-visible to every interactive element:
+   <button className="focus-ring-visible" />
+   <input  className="focus-ring-visible" />
+   <a      className="focus-ring-visible" />
+───────────────────────────────────────── */

@@ -1,45 +1,108 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { onMount } from 'svelte';
 	import Icon from './Icon.svelte';
-
 	let {
 		title,
 		onclose,
 		children,
 		width = 'max-w-md'
 	}: { title: string; onclose: () => void; children: Snippet; width?: string } = $props();
-
-	function handleKeydown(event: KeyboardEvent) {
-		if (event.key === 'Escape') onclose();
-	}
+	let dialog: HTMLDialogElement;
+	onMount(() => {
+		const before = document.activeElement as HTMLElement | null;
+		dialog.showModal();
+		dialog.querySelector<HTMLInputElement>('input:not([type=hidden]),textarea')?.focus();
+		const oldOverflow = document.body.style.overflow;
+		document.body.style.overflow = 'hidden';
+		return () => {
+			document.body.style.overflow = oldOverflow;
+			before?.focus();
+		};
+	});
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
-
-<!-- svelte-ignore a11y_click_events_have_key_events -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div
-	class="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4"
-	onclick={onclose}
-	role="presentation"
+<dialog
+	bind:this={dialog!}
+	class={`cyan-dialog ${width}`}
+	aria-label={title}
+	oncancel={(event) => {
+		event.preventDefault();
+		onclose();
+	}}
+	onclick={(event) => {
+		if (event.target === dialog) {
+			const r = dialog.getBoundingClientRect();
+			if (
+				event.clientX < r.left ||
+				event.clientX > r.right ||
+				event.clientY < r.top ||
+				event.clientY > r.bottom
+			)
+				onclose();
+		}
+	}}
+	{onclose}
 >
-	<div
-		class={`w-full ${width} rounded-xl bg-white shadow-xl`}
-		onclick={(event) => event.stopPropagation()}
-		role="dialog"
-		aria-modal="true"
-	>
-		<div class="flex items-center justify-between border-b border-gray-200 px-5 py-4">
-			<h2 class="text-base font-semibold text-gray-900">{title}</h2>
-			<button
-				onclick={onclose}
-				class="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
-			>
-				<Icon name="close" />
-			</button>
-		</div>
-		<div class="max-h-[70vh] overflow-y-auto p-5">
-			{@render children()}
-		</div>
+	<div class="dialog-header">
+		<h2>{title}</h2>
+		<button class="icon-button" onclick={onclose} aria-label="Close dialog"
+			><Icon name="close" class="h-4 w-4" /></button
+		>
 	</div>
-</div>
+	<div class="dialog-body">{@render children()}</div>
+</dialog>
+
+<style>
+	.cyan-dialog {
+		padding: 0;
+		border: 1px solid var(--separator);
+		border-radius: var(--radius-lg);
+		width: calc(100% - 40px);
+		max-height: 85dvh;
+		background: var(--surface);
+		color: var(--label);
+		margin: auto;
+		box-shadow: var(--shadow-lg);
+		overflow: hidden;
+	}
+	.cyan-dialog::backdrop {
+		background: var(--color-overlay);
+	}
+	.dialog-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 18px 24px;
+		border-bottom: 1px solid var(--separator);
+	}
+	.dialog-header h2 {
+		font-size: 1rem;
+		font-weight: 600;
+	}
+	.dialog-body {
+		padding: 24px;
+		overflow: auto;
+		max-height: calc(85dvh - 78px);
+	}
+	@media (max-width: 760px) {
+		.cyan-dialog {
+			border-radius: var(--radius-lg);
+			width: calc(100% - 24px);
+			max-height: 90dvh;
+		}
+		.dialog-body {
+			padding: 20px;
+			max-height: calc(90dvh - 82px);
+		}
+		.dialog-header {
+			padding: 14px 20px;
+		}
+	}
+	@media (prefers-reduced-transparency: reduce) {
+		.cyan-dialog::backdrop {
+			background: var(--color-overlay);
+			backdrop-filter: none;
+		}
+	}
+</style>

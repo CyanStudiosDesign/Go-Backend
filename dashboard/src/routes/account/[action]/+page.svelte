@@ -65,7 +65,7 @@
 					class="mt-1 block w-full rounded border p-2"
 				/></label
 			>{/if}
-		<button disabled={busy} class="rounded bg-gray-900 px-4 py-2 text-white"
+		<button disabled={busy} class="rounded bg-primary px-4 py-2 text-primary-fg"
 			>{busy ? 'Working…' : token ? 'Confirm' : 'Send email'}</button
 		>
 		{#if message}<p role="status" class="text-sm">{message}</p>{/if}

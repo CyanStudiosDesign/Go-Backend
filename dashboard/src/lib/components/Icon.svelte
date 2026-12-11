@@ -1,5 +1,18 @@
 <script lang="ts">
 	const paths: Record<string, string> = {
+		document: 'M6 3h8l4 4v14H6V3Zm8 0v5h4M9 12h6M9 16h6',
+		download: 'M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4',
+		alert:
+			'M12 8v5m0 4h.01M10.3 3.8 2.1 18a2 2 0 0 0 1.7 3h16.4a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0Z',
+		filter: 'M4 6h16M7 12h10M10 18h4',
+		chevronLeft: 'm15 6-6 6 6 6',
+		overview: 'M3 3h7v7H3V3Zm11 0h7v7h-7V3ZM3 14h7v7H3v-7Zm11 0h7v7h-7v-7Z',
+		database:
+			'M20 6c0 2-3.6 3.5-8 3.5S4 8 4 6s3.6-3.5 8-3.5S20 4 20 6ZM4 6v12c0 2 3.6 3.5 8 3.5s8-1.5 8-3.5V6M4 12c0 2 3.6 3.5 8 3.5s8-1.5 8-3.5',
+		folder: 'M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10H3V7Z',
+		chevronDown: 'm6 9 6 6 6-6',
+		chevronRight: 'm9 6 6 6-6 6',
+		sidebar: 'M3 4h18v16H3V4Zm6 0v16',
 		search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm10 2-5.6-5.6',
 		plus: 'M12 5v14M5 12h14',
 		gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm8.4-3a7.5 7.5 0 0 0-.14-1.44l1.86-1.45-2-3.46-2.2.88a7.6 7.6 0 0 0-1.25-.73L16.3 3.6h-4l-.37 2.2a7.6 7.6 0 0 0-1.25.73l-2.2-.88-2 3.46 1.86 1.45A7.5 7.5 0 0 0 8.2 12c0 .49.05.97.14 1.44l-1.86 1.45 2 3.46 2.2-.88c.39.29.81.53 1.25.73l.37 2.2h4l.37-2.2c.44-.2.86-.44 1.25-.73l2.2.88 2-3.46-1.86-1.45c.09-.47.14-.95.14-1.44Z',
@@ -23,10 +36,11 @@
 </script>
 
 <svg
+	aria-hidden="true"
 	viewBox="0 0 24 24"
 	fill="none"
 	stroke="currentColor"
-	stroke-width="2"
+	stroke-width="1.65"
 	stroke-linecap="round"
 	stroke-linejoin="round"
 	class={className}

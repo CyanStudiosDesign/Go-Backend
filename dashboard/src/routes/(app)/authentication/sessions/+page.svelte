@@ -28,7 +28,7 @@
 	}
 </script>
 
-<svelte:head><title>Authentication sessions · Go-Backend Admin</title></svelte:head>
+<svelte:head><title>Authentication sessions · Cyan</title></svelte:head>
 <div class="mx-auto max-w-6xl p-8">
 	<div class="flex items-start justify-between">
 		<div>
