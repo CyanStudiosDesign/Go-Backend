@@ -1,5 +1,7 @@
 <script lang="ts">
 	import Icon from '$lib/components/Icon.svelte';
+	import UploadFileModal from '$lib/components/UploadFileModal.svelte';
+	let showUpload = $state(false);
 	import { onMount } from 'svelte';
 	import { api } from '$lib/api';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
@@ -46,6 +48,7 @@
 			<h1 class="page-title mt-2">Files</h1>
 			<p class="page-description">All your application’s files, neatly in view.</p>
 		</div>
+		<button class="btn primary" onclick={() => (showUpload = true)}>Upload file</button>
 		<div class="file-storage-summary">
 			<Icon name="folder" class="h-5 w-5" />
 			<div>
@@ -100,7 +103,11 @@
 								><td
 									><div class="file-name-cell">
 										<span class="file-symbol"><Icon name="document" class="h-5 w-5" /></span>
-										<div><strong>{file.filename}</strong><span>{file.mime_type}</span></div>
+										<div>
+											<strong>{file.filename}</strong><span>{file.mime_type}</span><code
+												class="text-xs select-all">{file.id}</code
+											>
+										</div>
 									</div></td
 								><td
 									><a
@@ -162,6 +169,14 @@
 		message="The file and its record association will be removed permanently."
 		onconfirm={remove}
 		oncancel={() => (deleting = null)}
+	/>{/if}
+
+{#if showUpload}<UploadFileModal
+		onclose={() => (showUpload = false)}
+		onsaved={() => {
+			showUpload = false;
+			load();
+		}}
 	/>{/if}
 
 <style>

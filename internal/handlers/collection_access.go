@@ -4,6 +4,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/CyanStudiosDesign/Go-Backend/internal/auth"
@@ -19,6 +20,8 @@ type access struct {
 	Authenticated bool
 	Rule          string
 	OwnerColumn   string
+	Policies      []db.Policy
+	Operation     string
 	OwnerValue    any
 }
 
@@ -40,8 +43,13 @@ func CollectionAccess(adminAuth *auth.Service, userAuth *projectauth.Service, ne
 func collectionAccess(adminAuth *auth.Service, userAuth *projectauth.Service, operationOverride string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if cookie, err := r.Cookie(auth.CookieName); err == nil {
-			if _, err := adminAuth.Validate(r.Context(), cookie.Value); err == nil {
-				ctx := context.WithValue(r.Context(), currentAccessKey, access{Admin: true})
+			if administrator, err := adminAuth.Validate(r.Context(), cookie.Value); err == nil {
+				operation := operationOverride
+				if operation == "" {
+					operation = requestOperation(r.Method)
+				}
+				ctx := context.WithValue(r.Context(), currentAccessKey, access{Admin: true, Operation: operation})
+				ctx = db.WithScope(ctx, db.Scope{Admin: true, Actor: fmt.Sprintf("admin:%v", administrator.ID)})
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			} else if !errors.Is(err, auth.ErrUnauthorized) {
@@ -51,6 +59,33 @@ func collectionAccess(adminAuth *auth.Service, userAuth *projectauth.Service, op
 		}
 
 		collection := r.PathValue("collection")
+		operation := operationOverride
+		if operation == "" {
+			operation = requestOperation(r.Method)
+		}
+		matrix, matrixErr := db.Policies(collection)
+		if matrixErr != nil {
+			handleError(w, matrixErr)
+			return
+		}
+		if len(matrix) > 0 {
+			a := access{Rule: "policy", Policies: matrix, Operation: operation}
+			if user, err := userAuth.Validate(r.Context(), projectauth.BearerToken(r)); err == nil {
+				a.Authenticated = true
+				a.OwnerValue = user.ID
+			}
+			actor := "anonymous"
+			userID := ""
+			if a.Authenticated {
+				userID = fmt.Sprint(a.OwnerValue)
+				actor = "user:" + userID
+			}
+			ctx := context.WithValue(r.Context(), currentAccessKey, a)
+			ctx = db.WithScope(ctx, db.Scope{User: userID, Policies: matrix, Actor: actor})
+			next.ServeHTTP(w, r.WithContext(ctx))
+			return
+		}
+
 		hasRules, err := permissions.HasAnyRules(collection)
 		if err != nil {
 			handleError(w, err)
@@ -61,7 +96,7 @@ func collectionAccess(adminAuth *auth.Service, userAuth *projectauth.Service, op
 			return
 		}
 
-		operation := requestOperation(r.Method)
+		operation = requestOperation(r.Method)
 		if operationOverride != "" {
 			operation = operationOverride
 		}
@@ -75,7 +110,7 @@ func collectionAccess(adminAuth *auth.Service, userAuth *projectauth.Service, op
 			return
 		}
 
-		granted := access{Rule: rule, OwnerColumn: ownerColumn}
+		granted := access{Rule: rule, OwnerColumn: ownerColumn, Operation: operation}
 		if rule == permissions.RuleAdmin {
 			httpx.WriteError(w, http.StatusUnauthorized, "admin authentication required")
 			return
@@ -107,6 +142,11 @@ func collectionAccess(adminAuth *auth.Service, userAuth *projectauth.Service, op
 		}
 
 		ctx := context.WithValue(r.Context(), currentAccessKey, granted)
+		actor := "anonymous"
+		if granted.Authenticated {
+			actor = "user:" + fmt.Sprint(granted.OwnerValue)
+		}
+		ctx = db.WithScope(ctx, db.Scope{Actor: actor})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

@@ -113,6 +113,9 @@ func (s *Service) Refresh(ctx context.Context, token string) (string, time.Time,
 	if revoked.Valid || status != StatusActive || time.Now().After(expiry) || time.Now().After(sessionExpiry) || (settings.RequireEmailVerification && !verified) {
 		return deny(ErrUnauthorized)
 	}
+	if err = beforeAuth(ctx, tx, "refresh", user, ""); err != nil {
+		return deny(err)
+	}
 	next, err := randomToken(32)
 	if err != nil {
 		return deny(err)
@@ -136,6 +139,7 @@ func (s *Service) Refresh(ctx context.Context, token string) (string, time.Time,
 	if err = tx.Commit(); err != nil {
 		return deny(err)
 	}
+	afterAuth("refresh", user, "")
 	return accessToken, accessExpiry, next, expiry, nil
 }
 func (s *Service) refreshHandler(w http.ResponseWriter, r *http.Request) {
@@ -159,9 +163,24 @@ func (s *Service) logoutAllHandler(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, err)
 		return
 	}
-	if _, err = s.db.ExecContext(r.Context(), "UPDATE auth_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL", user.ID); err != nil {
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
 		writeAuthError(w, err)
 		return
 	}
+	defer tx.Rollback()
+	if err = beforeAuth(r.Context(), tx, "signout_all", user.ID, user.Email); err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	if _, err = tx.ExecContext(r.Context(), "UPDATE auth_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL", user.ID); err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	afterAuth("signout_all", user.ID, user.Email)
 	httpx.WriteJSON(w, 200, map[string]bool{"logged_out": true})
 }

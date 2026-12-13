@@ -61,12 +61,15 @@ func New(db *sql.DB, secret string, defaultTTL time.Duration) (*Service, error) 
 }
 
 type Settings struct {
-	RequireEmailVerification bool      `json:"require_email_verification"`
-	Enabled                  bool      `json:"enabled"`
-	AllowRegistration        bool      `json:"allow_registration"`
-	AllowLogin               bool      `json:"allow_login"`
-	SessionTTLSeconds        int       `json:"session_ttl_seconds"`
-	UpdatedAt                time.Time `json:"updated_at"`
+	PasswordPolicy           PasswordPolicy `json:"password_policy"`
+	RedirectURLs             []string       `json:"redirect_urls"`
+	AllowPasswordless        bool           `json:"allow_passwordless"`
+	RequireEmailVerification bool           `json:"require_email_verification"`
+	Enabled                  bool           `json:"enabled"`
+	AllowRegistration        bool           `json:"allow_registration"`
+	AllowLogin               bool           `json:"allow_login"`
+	SessionTTLSeconds        int            `json:"session_ttl_seconds"`
+	UpdatedAt                time.Time      `json:"updated_at"`
 }
 
 type User struct {
@@ -106,14 +109,29 @@ type tokenClaims struct {
 func (s *Service) GetSettings(ctx context.Context) (Settings, error) {
 	var value Settings
 	err := s.db.QueryRowContext(ctx, `
-		SELECT enabled, allow_registration, allow_login, session_ttl_seconds, updated_at, require_email_verification
+		SELECT enabled, allow_registration, allow_login, session_ttl_seconds, updated_at, require_email_verification,password_policy,redirect_urls,allow_passwordless
 		FROM auth_settings WHERE id = 1
 	`).Scan(&value.Enabled, &value.AllowRegistration, &value.AllowLogin,
-		&value.SessionTTLSeconds, &value.UpdatedAt, &value.RequireEmailVerification)
+		&value.SessionTTLSeconds, &value.UpdatedAt, &value.RequireEmailVerification, &value.PasswordPolicy, pq.Array(&value.RedirectURLs), &value.AllowPasswordless)
 	return value, err
 }
 
 func (s *Service) UpdateSettings(ctx context.Context, value Settings) (Settings, error) {
+	if value.RedirectURLs == nil {
+		value.RedirectURLs = []string{}
+	}
+	value.PasswordPolicy.defaults()
+	if !value.PasswordPolicy.valid() || len(value.RedirectURLs) > 50 {
+		return Settings{}, ErrInvalid
+	}
+	for _, u := range value.RedirectURLs {
+		if !validRedirect(u) {
+			return Settings{}, fmt.Errorf("%w: redirect URLs must be exact HTTPS destinations (localhost HTTP is allowed)", ErrInvalid)
+		}
+	}
+	if value.AllowPasswordless && (s.mailer == nil || len(value.RedirectURLs) == 0) {
+		return Settings{}, fmt.Errorf("%w: passwordless requires SMTP and an approved application callback", ErrInvalid)
+	}
 	ttl := time.Duration(value.SessionTTLSeconds) * time.Second
 	if ttl < minSessionTTL || ttl > maxSessionTTL {
 		return Settings{}, fmt.Errorf("%w: session TTL must be between 300 and 2592000 seconds", ErrInvalid)
@@ -125,12 +143,12 @@ func (s *Service) UpdateSettings(ctx context.Context, value Settings) (Settings,
 	err := s.db.QueryRowContext(ctx, `
 		UPDATE auth_settings
 		SET enabled = $1, allow_registration = $2, allow_login = $3,
-			session_ttl_seconds = $4, updated_at = now(), require_email_verification=$5
+			session_ttl_seconds = $4, updated_at = now(), require_email_verification=$5,password_policy=$6,redirect_urls=$7,allow_passwordless=$8
 		WHERE id = 1
-		RETURNING enabled, allow_registration, allow_login, session_ttl_seconds, updated_at, require_email_verification
-	`, value.Enabled, value.AllowRegistration, value.AllowLogin, value.SessionTTLSeconds, value.RequireEmailVerification).
+		RETURNING enabled, allow_registration, allow_login, session_ttl_seconds, updated_at, require_email_verification,password_policy,redirect_urls,allow_passwordless
+	`, value.Enabled, value.AllowRegistration, value.AllowLogin, value.SessionTTLSeconds, value.RequireEmailVerification, value.PasswordPolicy, pq.Array(value.RedirectURLs), value.AllowPasswordless).
 		Scan(&value.Enabled, &value.AllowRegistration, &value.AllowLogin,
-			&value.SessionTTLSeconds, &value.UpdatedAt, &value.RequireEmailVerification)
+			&value.SessionTTLSeconds, &value.UpdatedAt, &value.RequireEmailVerification, &value.PasswordPolicy, pq.Array(&value.RedirectURLs), &value.AllowPasswordless)
 	return value, err
 }
 
@@ -165,7 +183,7 @@ func (s *Service) Register(ctx context.Context, email, password string, metadata
 	if err != nil {
 		return nil, err
 	}
-	if err := validatePassword(password); err != nil {
+	if err := settings.PasswordPolicy.Check(password); err != nil {
 		return nil, err
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
@@ -183,9 +201,17 @@ func (s *Service) Register(ctx context.Context, email, password string, metadata
 	if err != nil {
 		return nil, fmt.Errorf("%w: invalid metadata", ErrInvalid)
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err = beforeAuth(ctx, tx, "signup", id, email); err != nil {
+		return nil, err
+	}
 	var user User
 	var rawMetadata []byte
-	err = s.db.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 		INSERT INTO auth_users (id, email, password_hash, metadata)
 		VALUES ($1, $2, $3, $4)
 		RETURNING id, email, status, metadata, created_at, updated_at, last_sign_in_at, email_verified
@@ -198,6 +224,10 @@ func (s *Service) Register(ctx context.Context, email, password string, metadata
 	if err := json.Unmarshal(rawMetadata, &user.Metadata); err != nil {
 		return nil, err
 	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	afterAuth("signup", user.ID, user.Email)
 	if settings.RequireEmailVerification {
 		s.enqueueEmail(user.Email, "verify")
 	}
@@ -244,6 +274,10 @@ func (s *Service) Login(ctx context.Context, email, password string) (string, ti
 	}
 	_ = json.Unmarshal(rawMetadata, &user.Metadata)
 
+	return s.newSession(ctx, user, settings)
+}
+
+func (s *Service) newSession(ctx context.Context, user User, settings Settings) (string, time.Time, *User, error) {
 	sessionID, err := randomToken(24)
 	if err != nil {
 		return "", time.Time{}, nil, err
@@ -272,8 +306,15 @@ func (s *Service) Login(ctx context.Context, email, password string) (string, ti
 		return "", time.Time{}, nil, err
 	}
 	defer tx.Rollback()
+	var active bool
+	if err = tx.QueryRowContext(ctx, "SELECT status='active' FROM auth_users WHERE id=$1 FOR UPDATE", user.ID).Scan(&active); err != nil || !active {
+		return "", time.Time{}, nil, ErrUnauthorized
+	}
+	if err = beforeAuth(ctx, tx, "signin", user.ID, user.Email); err != nil {
+		return "", time.Time{}, nil, err
+	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO auth_sessions (id, user_id, expires_at) VALUES ($1, $2, $3)
+        INSERT INTO auth_sessions (id, user_id, expires_at) VALUES ($1, $2, $3)
 	`, sessionID, user.ID, expiresAt); err != nil {
 		return "", time.Time{}, nil, err
 	}
@@ -285,6 +326,7 @@ func (s *Service) Login(ctx context.Context, email, password string) (string, ti
 	if err := tx.Commit(); err != nil {
 		return "", time.Time{}, nil, err
 	}
+	afterAuth("signin", user.ID, user.Email)
 	user.LastSignInAt = &now
 	return token, expiresAt, &user, nil
 }
@@ -365,7 +407,15 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	if err != nil {
 		return ErrUnauthorized
 	}
-	result, err := s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = beforeAuth(ctx, tx, "signout", claims.Subject, ""); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx,
 		"UPDATE auth_sessions SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL",
 		claims.ID, claims.Subject)
 	if err != nil {
@@ -374,6 +424,10 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	if affected, _ := result.RowsAffected(); affected == 0 {
 		return ErrUnauthorized
 	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	afterAuth("signout", claims.Subject, "")
 	return nil
 }
 
@@ -382,7 +436,7 @@ func (s *Service) ChangePassword(ctx context.Context, token, currentPassword, ne
 	if err != nil {
 		return err
 	}
-	if err := validatePassword(newPassword); err != nil {
+	if err := s.checkPassword(ctx, newPassword); err != nil {
 		return err
 	}
 	var hash string
@@ -405,6 +459,9 @@ func (s *Service) ChangePassword(ctx context.Context, token, currentPassword, ne
 		return err
 	}
 	defer tx.Rollback()
+	if err = beforeAuth(ctx, tx, "password_change", user.ID, user.Email); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx,
 		"UPDATE auth_users SET password_hash = $1, updated_at = now() WHERE id = $2",
 		string(newHash), user.ID); err != nil {
@@ -416,10 +473,14 @@ func (s *Service) ChangePassword(ctx context.Context, token, currentPassword, ne
 	`, user.ID, claims.ID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM auth_action_tokens WHERE user_id=$1 AND purpose='reset'", user.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM auth_action_tokens WHERE user_id=$1 AND purpose IN ('reset','magic')", user.ID); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	afterAuth("password_change", user.ID, user.Email)
+	return nil
 }
 
 func (s *Service) ListOwnSessions(ctx context.Context, token string) ([]Session, error) {
@@ -496,6 +557,13 @@ func (s *Service) SetUserStatus(ctx context.Context, id, status string) (*User, 
 		return nil, err
 	}
 	defer tx.Rollback()
+	operation := "user_enabled"
+	if status == StatusDisabled {
+		operation = "user_disabled"
+	}
+	if err = beforeAuth(ctx, tx, operation, id, ""); err != nil {
+		return nil, err
+	}
 	result, err := tx.ExecContext(ctx,
 		"UPDATE auth_users SET status = $1, updated_at = now() WHERE id = $2", status, id)
 	if err != nil {
@@ -518,17 +586,37 @@ func (s *Service) SetUserStatus(ctx context.Context, id, status string) (*User, 
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	afterAuth(operation, id, "")
 	return s.GetUser(ctx, id)
 }
 
 func (s *Service) DeleteUser(ctx context.Context, id string) error {
-	result, err := s.db.ExecContext(ctx, "DELETE FROM auth_users WHERE id = $1", id)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var email string
+	if err = tx.QueryRowContext(ctx, "SELECT email FROM auth_users WHERE id=$1 FOR UPDATE", id).Scan(&email); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if err = beforeAuth(ctx, tx, "user_deleted", id, email); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, "DELETE FROM auth_users WHERE id = $1", id)
 	if err != nil {
 		return err
 	}
 	if affected, _ := result.RowsAffected(); affected == 0 {
 		return ErrNotFound
 	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	afterAuth("user_deleted", id, email)
 	return nil
 }
 

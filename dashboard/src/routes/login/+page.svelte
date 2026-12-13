@@ -1,6 +1,5 @@
 <script lang="ts">
 	import ThemeToggle from '$lib/components/ThemeToggle.svelte';
-	import BrandMark from '$lib/components/BrandMark.svelte';
 	import { goto } from '$app/navigation';
 	import { auth } from '$lib/auth.svelte';
 	import { ApiError } from '$lib/api';
@@ -26,12 +25,11 @@
 	}
 </script>
 
-<svelte:head><title>Sign In · Cyan</title></svelte:head>
+<svelte:head><title>Sign In · Harbour</title></svelte:head>
 <div class="login-page">
 	<header class="login-header">
-		<a href="/" class="login-brand"
-			><span class="login-mark"><BrandMark /></span>Cyan<span>Backend</span></a
-		><ThemeToggle />
+		<a href="/" class="login-brand">Harbour</a>
+		<ThemeToggle />
 	</header>
 	<div class="login-content">
 		<div class="login-heading">
@@ -74,7 +72,7 @@
 			>Your backend. Your control.
 		</div>
 	</div>
-	<footer>Cyan Backend <span>Made for what you’re building.</span></footer>
+	<footer>Harbour <span>Made for what you’re building.</span></footer>
 </div>
 
 <style>
@@ -82,10 +80,6 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-	}
-	.login-mark :global(svg) {
-		width: 28px;
-		height: 28px;
 	}
 	.login-page {
 		min-height: 100dvh;
@@ -101,23 +95,6 @@
 		font-size: 1.25rem;
 		letter-spacing: -0.05em;
 		font-weight: 600;
-	}
-	.login-brand > span:last-child {
-		color: var(--secondary);
-		font-size: var(--text-sm);
-		letter-spacing: 0;
-		font-weight: 400;
-		margin-left: 2px;
-	}
-	.login-mark {
-		display: grid;
-		place-items: center;
-		width: 30px;
-		height: 30px;
-		border-radius: var(--radius-md);
-		background: transparent;
-		color: var(--color-fg);
-		font-size: 1rem;
 	}
 	.login-content {
 		width: 100%;

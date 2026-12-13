@@ -214,6 +214,9 @@ func (s *Service) listAdminSessionsHandler(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Service) PublicRoutes(mux *http.ServeMux) {
+	s.OAuthRoutes(mux)
+	mux.HandleFunc("POST /api/auth/magic/request", s.emailRequestHandler("magic"))
+	mux.HandleFunc("POST /api/auth/magic/confirm", s.magicHandler)
 	mux.HandleFunc("POST /api/auth/refresh", s.refreshHandler)
 	mux.HandleFunc("POST /api/auth/logout-all", s.logoutAllHandler)
 	mux.HandleFunc("POST /api/auth/password/reset/request", s.emailRequestHandler("reset"))
@@ -223,6 +226,7 @@ func (s *Service) PublicRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/auth/register", s.registerHandler)
 	mux.HandleFunc("POST /api/auth/login", s.loginHandler)
 	mux.HandleFunc("GET /api/auth/me", s.meHandler)
+	mux.HandleFunc("GET /api/auth/memberships", s.membershipsHandler)
 	mux.HandleFunc("POST /api/auth/logout", s.logoutHandler)
 	mux.HandleFunc("POST /api/auth/password", s.passwordHandler)
 	mux.HandleFunc("GET /api/auth/sessions", s.ownSessionsHandler)
@@ -261,4 +265,32 @@ func writeAuthError(w http.ResponseWriter, err error) {
 	default:
 		httpx.WriteError(w, http.StatusInternalServerError, "unexpected server error")
 	}
+}
+
+func (s *Service) membershipsHandler(w http.ResponseWriter, r *http.Request) {
+	user, err := s.Validate(r.Context(), BearerToken(r))
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	rows, err := s.db.QueryContext(r.Context(), "SELECT m.role_id,r.name,m.scope FROM cyan_memberships m JOIN cyan_roles r ON r.id=m.role_id WHERE m.user_id=$1 ORDER BY m.role_id,m.scope", user.ID)
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	defer rows.Close()
+	items := []map[string]string{}
+	for rows.Next() {
+		var role, name, scope string
+		if err = rows.Scan(&role, &name, &scope); err != nil {
+			writeAuthError(w, err)
+			return
+		}
+		items = append(items, map[string]string{"role": role, "name": name, "scope": scope})
+	}
+	if err = rows.Err(); err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, items)
 }

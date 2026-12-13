@@ -6,6 +6,7 @@
 	let email = $state('');
 	let password = $state('');
 	let message = $state('');
+	let redirectTo = $state('');
 	let busy = $state(false);
 	onMount(() => {
 		token = new URLSearchParams(window.location.hash.slice(1)).get('token') ?? '';
@@ -27,6 +28,7 @@
 			});
 			const body = await response.json();
 			if (!response.ok) throw new Error(body.error ?? 'Request failed');
+			redirectTo = body.redirect_to ?? '';
 			message = token ? 'Completed. Return to your application to sign in.' : body.message;
 		} catch (err) {
 			message = err instanceof Error ? err.message : 'Request failed';
@@ -68,6 +70,9 @@
 		<button disabled={busy} class="rounded bg-primary px-4 py-2 text-primary-fg"
 			>{busy ? 'Working…' : token ? 'Confirm' : 'Send email'}</button
 		>
-		{#if message}<p role="status" class="text-sm">{message}</p>{/if}
+		{#if message}<p role="status" class="text-sm">{message}</p>{/if}{#if redirectTo}<a
+				class="btn"
+				href={redirectTo}>Return to application</a
+			>{/if}
 	</form>
 </main>

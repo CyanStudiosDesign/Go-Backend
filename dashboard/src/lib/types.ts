@@ -1,4 +1,5 @@
 export interface Column {
+	reference?: { table: string; column: string; on_delete?: string };
 	name: string;
 	type: string;
 	required?: boolean;
@@ -27,7 +28,18 @@ export interface CollectionRule {
 	owner_column?: string;
 }
 
+export interface PasswordPolicy {
+	min_length: number;
+	max_length: number;
+	require_uppercase: boolean;
+	require_lowercase: boolean;
+	require_digit: boolean;
+	require_symbol: boolean;
+}
 export interface AuthSettings {
+	password_policy: PasswordPolicy;
+	redirect_urls: string[];
+	allow_passwordless: boolean;
 	enabled: boolean;
 	require_email_verification: boolean;
 	allow_registration: boolean;
@@ -134,4 +146,93 @@ export interface FilePage {
 	perPage: number;
 	totalItems: number;
 	totalBytes: number;
+}
+
+export interface Role {
+	id: string;
+	name: string;
+}
+export interface RolePolicy {
+	condition?: Record<string, unknown>;
+	role: string;
+	operation: CollectionOperation;
+	mode: 'none' | 'all' | 'owner' | 'member';
+	column?: string;
+}
+export interface Membership {
+	user_id: string;
+	role_id: string;
+	scope: string;
+	email?: string;
+}
+export interface Relationship {
+	columns?: string[];
+	target_columns?: string[];
+	through?: string;
+	through_source?: string;
+	through_target?: string;
+	name: string;
+	constraint: string;
+	collection: string;
+	column: string;
+	target: string;
+	target_column: string;
+	many: boolean;
+}
+export interface ValidationRule {
+	min?: number;
+	max?: number;
+	greater_than?: number;
+	less_than?: number;
+	min_length?: number;
+	max_length?: number;
+	pattern?: string;
+	one_of?: unknown[];
+}
+export interface AuditEntry {
+	id: number;
+	table_name: string;
+	record_id: number;
+	operation: string;
+	actor: string;
+	before_data: Row | null;
+	after_data: Row | null;
+	created_at: string;
+}
+export interface Integration {
+	cron_expression?: string;
+	timezone?: string;
+	id?: number;
+	name: string;
+	enabled: boolean;
+	collection: string;
+	events: string[];
+	kind: 'webhook' | 'email' | 'task';
+	config: {
+		url?: string;
+		secret_env?: string;
+		to?: string;
+		subject?: string;
+		body?: string;
+		task?: string;
+	};
+	interval_seconds: number;
+	next_run: string | null;
+}
+
+export interface StorageBucket {
+	id: string;
+	public: boolean;
+	provider: 'local' | 's3';
+	max_bytes: number;
+	mime_types: string[];
+}
+export interface BucketObject {
+	id: string;
+	bucket_id: string;
+	owner_id: string;
+	filename: string;
+	mime_type: string;
+	size_bytes: number;
+	created_at: string;
 }

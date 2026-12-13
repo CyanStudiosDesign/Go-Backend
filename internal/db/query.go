@@ -3,18 +3,20 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/CyanStudiosDesign/Go-Backend/pkg/hooks"
 	"math"
 	"net/url"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
 
 type Page struct {
+	NextCursor string           `json:"nextCursor,omitempty"`
 	Items      []map[string]any `json:"items"`
 	Page       int              `json:"page"`
 	PerPage    int              `json:"perPage"`
@@ -157,6 +159,12 @@ func ValidateValues(table string, values map[string]any, creating bool) error {
 		if _, ok := fileFields[key]; ok {
 			return fmt.Errorf("%w: use the file upload endpoint for %s", ErrInvalid, key)
 		}
+		if _, useDefault := value.(DefaultValue); useDefault {
+			if !f.hasDefault && !f.nullable {
+				return fmt.Errorf("%w: %s has no default", ErrInvalid, key)
+			}
+			continue
+		}
 		checked, err := checkedValue(f, value)
 		if err != nil {
 			return err
@@ -203,7 +211,7 @@ func ListRows(ctx context.Context, table string, q url.Values, ownerColumn strin
 			return nil, fmt.Errorf("%w: duplicate query parameter", ErrInvalid)
 		}
 		switch key {
-		case "page", "perPage", "sort", "filter", "q", "envelope":
+		case "page", "perPage", "sort", "filter", "q", "envelope", "expand", "select", "cursor":
 		default:
 			return nil, fmt.Errorf("%w: unknown query parameter %s", ErrInvalid, key)
 		}
@@ -220,6 +228,11 @@ func ListRows(ctx context.Context, table string, q url.Values, ownerColumn strin
 		return nil, fmt.Errorf("%w: invalid envelope", ErrInvalid)
 	}
 	conditions := []string{}
+	cursorMode := q.Get("cursor") != ""
+	if cursorMode && (q.Get("page") != "" || q.Get("sort") != "" && q.Get("sort") != "id") {
+		return nil, fmt.Errorf("%w: cursor pagination uses ascending id order without page", ErrInvalid)
+	}
+
 	args := []any{}
 	bind := func(value any) string { args = append(args, value); return fmt.Sprintf("$%d", len(args)) }
 	if ownerColumn != "" {
@@ -229,74 +242,21 @@ func ListRows(ctx context.Context, table string, q url.Values, ownerColumn strin
 		conditions = append(conditions, quote(ownerColumn)+" = "+bind(owner))
 	}
 	if text := q.Get("filter"); text != "" {
-		if len(text) > 8192 || !json.Valid([]byte(text)) {
+		if len(text) > 16384 {
 			return nil, ErrInvalid
 		}
-		filters := map[string]map[string]any{}
+		var node any
 		decoder := json.NewDecoder(strings.NewReader(text))
 		decoder.UseNumber()
-		if err := decoder.Decode(&filters); err != nil || len(filters) > 10 || len(filters) == 0 {
-			return nil, fmt.Errorf("%w: filter must be a JSON object of field/operator/value objects", ErrInvalid)
+		if err := decoder.Decode(&node); err != nil || !json.Valid([]byte(text)) {
+			return nil, ErrInvalid
 		}
-		keys := make([]string, 0, len(filters))
-		for key := range filters {
-			keys = append(keys, key)
+		budget := 100
+		predicate, err := filterSQL(node, specs, blocked, bind, 0, &budget)
+		if err != nil {
+			return nil, err
 		}
-		sort.Strings(keys)
-		for _, key := range keys {
-			f, ok := specs[key]
-			if !ok || blocked[key] || key == "password_hash" || len(filters[key]) != 1 {
-				return nil, fmt.Errorf("%w: invalid filter field or operator", ErrInvalid)
-			}
-			for op, value := range filters[key] {
-				column := quote(key)
-				if op == "isnull" {
-					yes, ok := value.(bool)
-					if !ok {
-						return nil, ErrInvalid
-					}
-					if yes {
-						conditions = append(conditions, column+" IS NULL")
-					} else {
-						conditions = append(conditions, column+" IS NOT NULL")
-					}
-					continue
-				}
-				if op == "contains" {
-					s, ok := value.(string)
-					if !ok || (f.kind != "text" && f.kind != "character varying") {
-						return nil, ErrInvalid
-					}
-					conditions = append(conditions, column+" ILIKE "+bind("%"+escapeLike(s)+"%"))
-					continue
-				}
-				if op == "in" {
-					list, ok := value.([]any)
-					if !ok || len(list) == 0 || len(list) > 20 {
-						return nil, ErrInvalid
-					}
-					params := []string{}
-					for _, v := range list {
-						checked, err := checkedValue(f, v)
-						if err != nil {
-							return nil, err
-						}
-						params = append(params, bind(checked))
-					}
-					conditions = append(conditions, column+" IN ("+strings.Join(params, ",")+")")
-					continue
-				}
-				operator, ok := map[string]string{"eq": "=", "ne": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}[op]
-				if !ok || value == nil {
-					return nil, ErrInvalid
-				}
-				checked, err := checkedValue(f, value)
-				if err != nil {
-					return nil, err
-				}
-				conditions = append(conditions, column+" "+operator+" "+bind(checked))
-			}
-		}
+		conditions = append(conditions, predicate)
 	}
 	if search := q.Get("q"); search != "" {
 		if len(search) > 200 {
@@ -336,23 +296,43 @@ func ListRows(ctx context.Context, table string, q url.Values, ownerColumn strin
 	if !seen["id"] {
 		order = append(order, `"id" ASC`)
 	}
+	if token := q.Get("cursor"); token != "" && token != "start" {
+		raw, err := base64.RawURLEncoding.DecodeString(token)
+		if err != nil || len(raw) > 20 {
+			return nil, ErrInvalid
+		}
+		id, err := strconv.ParseInt(string(raw), 10, 64)
+		if err != nil || id < 1 {
+			return nil, ErrInvalid
+		}
+		conditions = append(conditions, "id>"+bind(id))
+	}
+	conditions = append(conditions, ScopePredicate(ctx, "read", &args))
 	where := ""
 	if len(conditions) > 0 {
 		where = " WHERE " + strings.Join(conditions, " AND ")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	tx, err := TransactionPool().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
+	event := hooks.Event{Collection: table, Operation: "read", Actor: CurrentScope(ctx).Actor, Values: map[string]any{}}
+	if err = hooks.RunBefore(ctx, tx, &event); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
 	result := &Page{Page: page, PerPage: perPage}
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM "+tableSQL(table)+where, args...).Scan(&result.TotalItems); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM "+tableSQL(table)+" AS __cyan_row"+where, args...).Scan(&result.TotalItems); err != nil {
 		return nil, err
 	}
-	args = append(args, perPage, (page-1)*perPage)
-	rows, err := tx.QueryContext(ctx, "SELECT * FROM "+tableSQL(table)+where+" ORDER BY "+strings.Join(order, ",")+fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)-1, len(args)), args...)
+	fetchSize := perPage
+	if cursorMode {
+		fetchSize++
+	}
+	args = append(args, fetchSize, (page-1)*perPage)
+	rows, err := tx.QueryContext(ctx, "SELECT * FROM "+tableSQL(table)+" AS __cyan_row"+where+" ORDER BY "+strings.Join(order, ",")+fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)-1, len(args)), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -364,6 +344,12 @@ func ListRows(ctx context.Context, table string, q url.Values, ownerColumn strin
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	if cursorMode && len(result.Items) > perPage {
+		result.Items = result.Items[:perPage]
+		result.NextCursor = base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprint(result.Items[perPage-1]["id"])))
+	}
+	event.After = map[string]any{"items": result.Items}
+	AfterCommit([]hooks.Event{event})
 	result.TotalPages = (result.TotalItems + perPage - 1) / perPage
 	return result, nil
 }

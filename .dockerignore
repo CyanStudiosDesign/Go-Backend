@@ -1,0 +1,9 @@
+.git
+.DS_Store
+.env*
+db/data
+db/runtime
+dist
+web/dist
+dashboard/node_modules
+dashboard/.svelte-kit

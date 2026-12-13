@@ -582,3 +582,154 @@ input.switch[type='checkbox']:checked::before {
 .login-mark {
 	color: var(--color-fg);
 }
+
+/* Data editors share readable field groups and clear action hierarchy. */
+.editor-stack {
+	display: grid;
+	gap: 24px;
+}
+.editor-section {
+	border: 1px solid var(--separator);
+	border-radius: 12px;
+	padding: 20px;
+	display: grid;
+	gap: 16px;
+	background: var(--surface);
+}
+.editor-section h3 {
+	font-size: 15px;
+	font-weight: 600;
+	margin: 0;
+}
+.editor-section p,
+.field-help {
+	color: var(--secondary);
+	font-size: 12px;
+	line-height: 1.6;
+}
+.editor-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 16px;
+}
+.editor-label {
+	display: grid;
+	gap: 7px;
+	font-size: 13px;
+	font-weight: 500;
+}
+.editor-label input,
+.editor-label select,
+.editor-label textarea {
+	width: 100%;
+	padding: 10px 12px;
+	border: 1px solid var(--separator);
+	border-radius: 8px;
+	background: var(--surface);
+	font-size: 14px;
+	font-weight: 400;
+}
+.editor-actions {
+	display: flex;
+	gap: 10px;
+	align-items: center;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+}
+.editor-checks {
+	display: flex;
+	gap: 20px;
+	align-items: center;
+	flex-wrap: wrap;
+	font-size: 13px;
+}
+.editor-checks label {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.data-grid {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 13px;
+}
+.data-grid th {
+	text-align: left;
+	font-weight: 500;
+	color: var(--secondary);
+	padding: 12px;
+}
+.data-grid td {
+	padding: 12px;
+	border-top: 1px solid var(--separator);
+	vertical-align: top;
+}
+.data-grid select,
+.data-grid input {
+	border: 1px solid var(--separator);
+	background: var(--surface);
+	border-radius: 6px;
+	padding: 8px;
+	max-width: 190px;
+}
+input.switch[type='checkbox'] {
+	background: var(--surface-secondary);
+	border-color: var(--separator);
+	width: 40px !important;
+	height: 24px !important;
+}
+input.switch[type='checkbox']::before {
+	background: var(--secondary);
+	width: 18px;
+	height: 18px;
+}
+input.switch[type='checkbox']:checked {
+	background: #0081a3;
+	border-color: #0081a3;
+}
+input.switch[type='checkbox']:checked::before {
+	background: #fff;
+	transform: translateX(16px);
+}
+@media (max-width: 760px) {
+	.editor-grid {
+		grid-template-columns: 1fr;
+	}
+	.editor-section {
+		padding: 16px;
+	}
+}
+.editor-tabs {
+	display: flex;
+	gap: 8px;
+	flex-wrap: wrap;
+	padding-bottom: 4px;
+	border-bottom: 1px solid var(--separator);
+}
+.text-link {
+	color: var(--color-link);
+	text-decoration: none;
+}
+.text-link:hover {
+	text-decoration: underline;
+}
+
+/* Keep the native select interaction, with consistent space around its chevron.
+   Explicit longhands survive component-level background/padding shorthands. */
+select:not([multiple]):not([size]) {
+	appearance: none;
+	padding-inline-end: 2.75rem !important;
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238e949e' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+	background-repeat: no-repeat !important;
+	background-position: right 14px center !important;
+	background-size: 16px 16px !important;
+}
+[dir='rtl'] select:not([multiple]):not([size]) {
+	background-position: left 14px center !important;
+}
+@media (forced-colors: active) {
+	select:not([multiple]):not([size]) {
+		appearance: auto;
+		background-image: none !important;
+	}
+}

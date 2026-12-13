@@ -293,11 +293,22 @@ func GetRowsHandler(
 		handleError(w, err)
 		return
 	}
+	if err := expandRows(r, result.Items); err != nil {
+		handleError(w, err)
+		return
+	}
 	if err := readFields(r, result.Items); err != nil {
 		handleError(w, err)
 		return
 	}
 	sanitizeRows(r.PathValue("collection"), result.Items)
+	if err = db.ProjectRows(r.PathValue("collection"), r.URL.Query().Get("select"), result.Items, hidden); err != nil {
+		handleError(w, err)
+		return
+	}
+	if result.NextCursor != "" {
+		w.Header().Set("X-Next-Cursor", result.NextCursor)
+	}
 	w.Header().Set("X-Total-Count", strconv.Itoa(result.TotalItems))
 	w.Header().Set("X-Page", strconv.Itoa(result.Page))
 	w.Header().Set("X-Per-Page", strconv.Itoa(result.PerPage))
@@ -318,10 +329,8 @@ func GetRowHandler(
 		return
 	}
 
-	row, err := db.GetRowByID(
-		r.PathValue("collection"),
-		id,
-	)
+	ownerColumn, owner := ownerScope(r)
+	row, err := db.GetRowScoped(r.Context(), r.PathValue("collection"), id, "read", ownerColumn, owner)
 	if err != nil {
 		handleError(w, err)
 		return
@@ -330,124 +339,30 @@ func GetRowHandler(
 		handleError(w, db.ErrNotFound)
 		return
 	}
+	if err := expandRows(r, []map[string]any{row}); err != nil {
+		handleError(w, err)
+		return
+	}
 	if err := readFields(r, []map[string]any{row}); err != nil {
 		handleError(w, err)
 		return
 	}
 	sanitizeRow(r.PathValue("collection"), row)
-
+	hidden, err := queryHiddenFields(r)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	if err = db.ProjectRows(r.PathValue("collection"), r.URL.Query().Get("select"), []map[string]any{row}, hidden); err != nil {
+		handleError(w, err)
+		return
+	}
 	httpx.WriteJSON(w, http.StatusOK, row)
 }
 
-func AddRowHandler(
-	w http.ResponseWriter,
-	r *http.Request,
-) {
-	values := make(map[string]any)
-
-	if !httpx.ReadJSON(w, r, &values) {
-		return
-	}
-	if err := protectOwnership(r, values, true); err != nil {
-		handleError(w, err)
-		return
-	}
-	if err := writeFields(r, values, true); err != nil {
-		handleError(w, err)
-		return
-	}
-	if err := db.ValidateValues(r.PathValue("collection"), values, true); err != nil {
-		handleError(w, err)
-		return
-	}
-
-	id, err := db.AddRow(
-		r.PathValue("collection"),
-		values,
-	)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-
-	httpx.WriteJSON(
-		w,
-		http.StatusCreated,
-		map[string]any{
-			"message": "row created",
-			"id":      id,
-		},
-	)
-}
-
-func UpdateRowHandler(
-	w http.ResponseWriter,
-	r *http.Request,
-) {
-	id, ok := requestID(w, r)
-	if !ok {
-		return
-	}
-
-	values := make(map[string]any)
-
-	if !httpx.ReadJSON(w, r, &values) {
-		return
-	}
-	if err := protectOwnership(r, values, false); err != nil {
-		handleError(w, err)
-		return
-	}
-	if err := writeFields(r, values, false); err != nil {
-		handleError(w, err)
-		return
-	}
-	if err := db.ValidateValues(r.PathValue("collection"), values, false); err != nil {
-		handleError(w, err)
-		return
-	}
-	ownerColumn, owner := ownerScope(r)
-	err := db.UpdateRowScoped(r.PathValue("collection"), id, values, ownerColumn, owner)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-
-	httpx.WriteJSON(
-		w,
-		http.StatusOK,
-		map[string]any{
-			"message": "row updated",
-			"id":      id,
-		},
-	)
-}
-
-func DeleteRowHandler(
-	w http.ResponseWriter,
-	r *http.Request,
-) {
-	id, ok := requestID(w, r)
-	if !ok {
-		return
-	}
-	ownerColumn, owner := ownerScope(r)
-	keys, err := db.DeleteRowScoped(r.PathValue("collection"), id, ownerColumn, owner)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-	removeStoredFiles(r, keys)
-
-	httpx.WriteJSON(
-		w,
-		http.StatusOK,
-		map[string]any{
-			"message": "row deleted",
-			"id":      id,
-		},
-	)
-}
+func AddRowHandler(w http.ResponseWriter, r *http.Request)    { writeRecord(w, r, "create") }
+func UpdateRowHandler(w http.ResponseWriter, r *http.Request) { writeRecord(w, r, "update") }
+func DeleteRowHandler(w http.ResponseWriter, r *http.Request) { writeRecord(w, r, "delete") }
 
 func EnableAuthHandler(w http.ResponseWriter, r *http.Request) {
 	var request EnableAuthRequest
@@ -507,6 +422,14 @@ func GetRulesHandler(w http.ResponseWriter, r *http.Request) {
 
 func targetOwnedByCaller(w http.ResponseWriter, r *http.Request, id int) bool {
 	current := accessFromContext(r.Context())
+	if current.Rule == "policy" {
+		_, err := db.GetRowScoped(r.Context(), r.PathValue("collection"), id, current.Operation)
+		if err != nil {
+			handleError(w, err)
+			return false
+		}
+		return true
+	}
 	if current.Rule != permissions.RuleOwner || current.OwnerValue == nil {
 		return true
 	}
@@ -563,6 +486,10 @@ func handleError(
 	w http.ResponseWriter,
 	err error,
 ) {
+	if errors.Is(err, db.ErrForbidden) {
+		httpx.WriteError(w, 403, err.Error())
+		return
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		httpx.WriteError(w, 504, "query timed out; narrow the query")
 		return
@@ -589,9 +516,16 @@ func handleError(
 
 	if errors.As(err, &pqError) {
 		switch pqError.Code {
+		case "23514":
+			httpx.WriteError(w, 400, "constraint check failed: "+pqError.Constraint)
+			return
+		case "40P01", "40001", "55P03":
+			w.Header().Set("Retry-After", "1")
+			httpx.WriteError(w, 409, "concurrent change; retry the complete operation")
+			return
 		case "57014":
 			httpx.WriteError(w, 504, "query timed out; narrow the query")
-		case "22P02", "23502", "22001", "22003", "22007", "22008", "23514":
+		case "22P02", "23502", "22001", "22003", "22007", "22008":
 			httpx.WriteError(
 				w,
 				http.StatusBadRequest,
@@ -640,6 +574,7 @@ func handleError(
 // auth (it doesn't, in cmd/server).
 func SchemaRoutes(mux *http.ServeMux) {
 	advancedSchemaRoutes(mux)
+	platformSchemaRoutes(mux)
 	mux.HandleFunc("GET /tables/{name}/fields", GetFieldPermissionsHandler)
 	mux.HandleFunc("PUT /tables/{name}/fields/{column}", SetFieldPermissionHandler)
 	mux.HandleFunc("GET /tables", GetTablesHandler)
@@ -674,12 +609,15 @@ func APIRoutes(mux *http.ServeMux) {
 // ProtectedAPIRoutes registers CRUD routes with collection-aware access
 // control on each concrete pattern so path parameters are already resolved.
 func ProtectedAPIRoutes(mux *http.ServeMux, adminAuth *auth.Service, userAuth *projectauth.Service) {
-	mux.Handle("POST /api/{collection}/bulk", bulkRoute(adminAuth, userAuth))
-	mux.Handle("GET /api/{collection}", CollectionAccess(adminAuth, userAuth, http.HandlerFunc(GetRowsHandler)))
-	mux.Handle("POST /api/{collection}", CollectionAccess(adminAuth, userAuth, http.HandlerFunc(AddRowHandler)))
-	mux.Handle("GET /api/{collection}/{id}", CollectionAccess(adminAuth, userAuth, http.HandlerFunc(GetRowHandler)))
-	mux.Handle("PATCH /api/{collection}/{id}", CollectionAccess(adminAuth, userAuth, http.HandlerFunc(UpdateRowHandler)))
-	mux.Handle("DELETE /api/{collection}/{id}", CollectionAccess(adminAuth, userAuth, http.HandlerFunc(DeleteRowHandler)))
+	mux.Handle("POST /api/{collection}/upsert", withResolver(adminAuth, userAuth, CollectionAccess(adminAuth, userAuth, http.HandlerFunc(UpsertHandler))))
+	mux.Handle("POST /api/{collection}/by-key", withResolver(adminAuth, userAuth, http.HandlerFunc(KeyedHandler)))
+
+	mux.Handle("POST /api/{collection}/bulk", withResolver(adminAuth, userAuth, bulkRoute(adminAuth, userAuth)))
+	mux.Handle("GET /api/{collection}", withResolver(adminAuth, userAuth, CollectionAccess(adminAuth, userAuth, http.HandlerFunc(GetRowsHandler))))
+	mux.Handle("POST /api/{collection}", withResolver(adminAuth, userAuth, CollectionAccess(adminAuth, userAuth, http.HandlerFunc(AddRowHandler))))
+	mux.Handle("GET /api/{collection}/{id}", withResolver(adminAuth, userAuth, CollectionAccess(adminAuth, userAuth, http.HandlerFunc(GetRowHandler))))
+	mux.Handle("PATCH /api/{collection}/{id}", withResolver(adminAuth, userAuth, CollectionAccess(adminAuth, userAuth, http.HandlerFunc(UpdateRowHandler))))
+	mux.Handle("DELETE /api/{collection}/{id}", withResolver(adminAuth, userAuth, CollectionAccess(adminAuth, userAuth, http.HandlerFunc(DeleteRowHandler))))
 }
 
 // Routes registers every schema-management and generic CRUD route on mux.
@@ -700,6 +638,33 @@ func protectOwnership(r *http.Request, values map[string]any, creating bool) err
 	current := accessFromContext(r.Context())
 	if current.Admin {
 		return nil
+	}
+	if current.Policies != nil {
+		owners := map[string]bool{}
+		members := map[string]bool{}
+		for _, p := range current.Policies {
+			if p.Mode == "owner" {
+				owners[p.Column] = true
+			}
+			if p.Mode == "member" {
+				members[p.Column] = true
+			}
+		}
+		for column := range owners {
+			if _, ok := values[column]; ok {
+				return fmt.Errorf("%w: owner fields are assigned by the server", db.ErrInvalid)
+			}
+			if creating && current.Authenticated {
+				values[column] = current.OwnerValue
+			}
+		}
+		if !creating {
+			for column := range members {
+				if _, ok := values[column]; ok {
+					return fmt.Errorf("%w: membership fields cannot be reassigned", db.ErrInvalid)
+				}
+			}
+		}
 	}
 	rules, err := permissions.GetRules(r.PathValue("collection"))
 	if err != nil {

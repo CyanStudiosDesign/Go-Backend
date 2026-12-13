@@ -1,0 +1,9 @@
+{$CYAN_DOMAIN} {
+    encode zstd gzip
+    request_body {
+        max_size 55MB
+    }
+    reverse_proxy 127.0.0.1:8080 {
+        flush_interval -1
+    }
+}

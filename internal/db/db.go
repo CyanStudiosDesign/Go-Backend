@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -14,19 +15,29 @@ import (
 )
 
 var db *sql.DB
+var connectionDSN string
+var mutationPool *sql.DB
 
 var (
-	ErrInvalid  = errors.New("invalid input")
-	ErrNotFound = errors.New("not found")
+	ErrForbidden = errors.New("access denied")
+	ErrInvalid   = errors.New("invalid input")
+	ErrNotFound  = errors.New("not found")
 )
 
+type Reference struct {
+	Table    string `json:"table"`
+	Column   string `json:"column"`
+	OnDelete string `json:"on_delete,omitempty"`
+}
+
 type Column struct {
-	Name     string     `json:"name"`
-	Type     string     `json:"type"`
-	Required bool       `json:"required,omitempty"`
-	Unique   bool       `json:"unique,omitempty"`
-	Default  *string    `json:"default,omitempty"`
-	File     *FileField `json:"file,omitempty"`
+	Reference *Reference `json:"reference,omitempty"`
+	Name      string     `json:"name"`
+	Type      string     `json:"type"`
+	Required  bool       `json:"required,omitempty"`
+	Unique    bool       `json:"unique,omitempty"`
+	Default   *string    `json:"default,omitempty"`
+	File      *FileField `json:"file,omitempty"`
 }
 
 var identifierPattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
@@ -44,6 +55,8 @@ var allowedTypes = map[string]bool{
 // and are hidden from the schema-management and generic CRUD APIs so, e.g.,
 // password hashes and session tokens can never be read through /api/*.
 var internalTables = map[string]bool{
+	"auth_identities": true, "auth_oauth_states": true, "auth_handoffs": true, "storage_buckets": true, "storage_objects": true, "storage_retired_keys": true,
+	"cyan_file_gc": true, "cyan_roles": true, "cyan_memberships": true, "cyan_policies": true, "cyan_validations": true, "cyan_audit": true, "cyan_integrations": true, "cyan_jobs": true,
 	"auth_refresh_tokens": true, "signing_key_state": true, "project_settings": true,
 	"schema_migrations":   true,
 	"admin_users":         true,
@@ -55,6 +68,7 @@ var internalTables = map[string]bool{
 	"auth_users":          true,
 	"auth_sessions":       true,
 	"auth_action_tokens":  true,
+	"auth_magic_pending":  true,
 	"file_fields":         true,
 	"file_objects":        true,
 	"field_permissions":   true, "managed_constraints": true,
@@ -68,6 +82,7 @@ func isInternalTable(name string) bool {
 // package, retrying with backoff since a just-started Postgres (embedded or
 // external) may not accept connections immediately.
 func ConnectDB(dsn string) error {
+	connectionDSN = dsn
 	var err error
 
 	db, err = sql.Open("postgres", dsn)
@@ -82,6 +97,11 @@ func ConnectDB(dsn string) error {
 		err = db.PingContext(ctx)
 		cancel()
 		if err == nil {
+			mutationPool, err = sql.Open("postgres", dsn)
+			if err != nil {
+				return err
+			}
+			ConfigurePools(20, 5, 30*time.Minute, 5*time.Minute)
 			return nil
 		}
 
@@ -106,6 +126,9 @@ func Ping() error {
 }
 
 func Close() error {
+	if mutationPool != nil {
+		_ = mutationPool.Close()
+	}
 	return db.Close()
 }
 
@@ -138,6 +161,9 @@ func CreateTable(tableName string, columns []Column) error {
 	}
 	defer tx.Rollback()
 	if _, err = tx.Exec(query); err != nil {
+		return err
+	}
+	if err = AttachAudit(tx, tableName); err != nil {
 		return err
 	}
 	for _, column := range columns {
@@ -234,7 +260,7 @@ func DropTable(tableName string) ([]string, error) {
 	); err != nil {
 		return nil, err
 	}
-	for _, metadata := range []string{"field_permissions", "managed_constraints"} {
+	for _, metadata := range []string{"field_permissions", "managed_constraints", "cyan_policies", "cyan_validations"} {
 		if _, err = tx.Exec("DELETE FROM "+quote(metadata)+" WHERE table_name=$1", tableName); err != nil {
 			return nil, err
 		}
@@ -678,6 +704,21 @@ func columnDefinition(
 	if column.Unique {
 		definition += " UNIQUE"
 	}
+	if column.Reference != nil {
+		if strings.EqualFold(column.Type, "FILE") {
+			return "", ErrInvalid
+		}
+		ref := column.Reference
+		constraint, err := constraintSQL(Constraint{Name: column.Name + "_ref", Kind: "foreign_key", Columns: []string{column.Name}, ReferenceTable: ref.Table, ReferenceColumns: []string{ref.Column}, OnDelete: ref.OnDelete})
+		if err != nil {
+			return "", err
+		}
+		at := strings.Index(constraint, " REFERENCES ")
+		if at < 0 {
+			return "", ErrInvalid
+		}
+		definition += constraint[at:]
+	}
 	return definition, nil
 }
 
@@ -721,6 +762,7 @@ func scanRows(
 		return nil, err
 	}
 
+	columnTypes, _ := rows.ColumnTypes()
 	result := make([]map[string]any, 0)
 
 	for rows.Next() {
@@ -739,7 +781,15 @@ func scanRows(
 
 		for i, column := range columns {
 			if bytes, ok := values[i].([]byte); ok {
-				row[column] = string(bytes)
+				if i < len(columnTypes) && (columnTypes[i].DatabaseTypeName() == "JSON" || columnTypes[i].DatabaseTypeName() == "JSONB") {
+					var decoded any
+					if err := json.Unmarshal(bytes, &decoded); err != nil {
+						return nil, err
+					}
+					row[column] = decoded
+				} else {
+					row[column] = string(bytes)
+				}
 			} else {
 				row[column] = values[i]
 			}
@@ -778,3 +828,34 @@ func quote(value string) string {
 func tableSQL(tableName string) string {
 	return quote("public") + "." + quote(tableName)
 }
+
+// ConfigurePools reserves connections for metadata/auth reads while mutations hold
+// transactions. The combined maximum remains the configured connection budget.
+func ConfigurePools(maxOpen, maxIdle int, lifetime, idle time.Duration) {
+	if maxOpen < 2 {
+		maxOpen = 2
+	}
+	writes := maxOpen / 2
+	for pool, limit := range map[*sql.DB]int{db: maxOpen - writes, mutationPool: writes} {
+		if pool == nil {
+			continue
+		}
+		pool.SetMaxOpenConns(limit)
+		idleLimit := max(0, maxIdle) - max(0, maxIdle)/2
+		if pool == mutationPool {
+			idleLimit = max(0, maxIdle) / 2
+		}
+		pool.SetMaxIdleConns(min(idleLimit, limit))
+		pool.SetConnMaxLifetime(lifetime)
+		pool.SetConnMaxIdleTime(idle)
+	}
+}
+func TransactionPool() *sql.DB {
+	if mutationPool != nil {
+		return mutationPool
+	}
+	return db
+}
+
+// ConnectionDSN is used only for the dedicated PostgreSQL notification connection.
+func ConnectionDSN() string { return connectionDSN }

@@ -36,10 +36,7 @@ func Ensure(ctx context.Context, cfg *config.Config) (*Result, error) {
 	}
 
 	if cfg.PoolMaxOpen > 0 {
-		db.DB().SetMaxOpenConns(cfg.PoolMaxOpen)
-		db.DB().SetMaxIdleConns(cfg.PoolMaxIdle)
-		db.DB().SetConnMaxLifetime(cfg.PoolLifetime)
-		db.DB().SetConnMaxIdleTime(cfg.PoolIdleTime)
+		db.ConfigurePools(cfg.PoolMaxOpen, cfg.PoolMaxIdle, cfg.PoolLifetime, cfg.PoolIdleTime)
 	}
 	if err := migrate.Apply(ctx, db.DB()); err != nil {
 		result.stopClusterOnError()

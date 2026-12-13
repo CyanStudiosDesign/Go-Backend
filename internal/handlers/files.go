@@ -264,3 +264,91 @@ func (s *fileService) remove(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.WriteJSON(w, 200, map[string]string{"message": "file removed"})
 }
+
+// AttachManagedFile copies an existing managed asset into another record field.
+// Independent bytes/metadata keep replacement and deletion ownership unambiguous.
+func AttachManagedFile(mux *http.ServeMux, admin *auth.Service, root string) {
+	mux.Handle("POST /admin/files/{file}/attach", admin.RequireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var target struct {
+			Collection string `json:"collection"`
+			Column     string `json:"column"`
+			RecordID   int    `json:"record_id"`
+		}
+		if !httpx.ReadJSON(w, r, &target) {
+			return
+		}
+		if target.RecordID < 1 {
+			handleError(w, db.ErrInvalid)
+			return
+		}
+		field, err := db.GetFileField(target.Collection, target.Column)
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		var source db.FileObject
+		err = db.DB().QueryRowContext(r.Context(), "SELECT filename,mime_type,size_bytes,storage_key FROM file_objects WHERE id=$1", r.PathValue("file")).Scan(&source.Filename, &source.MIMEType, &source.Size, &source.StorageKey)
+		if err != nil {
+			handleError(w, db.ErrNotFound)
+			return
+		}
+		allowed := false
+		for _, mime := range field.MIMETypes {
+			if mime == source.MIMEType {
+				allowed = true
+			}
+		}
+		if !allowed || source.Size > field.MaxBytes {
+			handleError(w, fmt.Errorf("%w: file does not match destination limits", db.ErrInvalid))
+			return
+		}
+		if len(source.StorageKey) != 32 || strings.ContainsAny(source.StorageKey, "/\\.") {
+			handleError(w, db.ErrInvalid)
+			return
+		}
+		input, err := os.Open(filepath.Join(root, source.StorageKey))
+		if err != nil {
+			handleError(w, db.ErrNotFound)
+			return
+		}
+		defer input.Close()
+		random := make([]byte, 16)
+		if _, err = rand.Read(random); err != nil {
+			handleError(w, err)
+			return
+		}
+		key := hex.EncodeToString(random)
+		source.ID = fmt.Sprintf("%s-%s-%s-%s-%s", key[:8], key[8:12], key[12:16], key[16:20], key[20:])
+		source.StorageKey = key
+		output, err := os.OpenFile(filepath.Join(root, key), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		keep := false
+		defer func() {
+			output.Close()
+			if !keep {
+				os.Remove(filepath.Join(root, key))
+			}
+		}()
+		size, err := io.Copy(output, io.LimitReader(input, field.MaxBytes+1))
+		if err != nil || size != source.Size {
+			handleError(w, db.ErrInvalid)
+			return
+		}
+		if err = output.Close(); err != nil {
+			handleError(w, err)
+			return
+		}
+		ctx := db.WithScope(r.Context(), db.Scope{Admin: true, Actor: "admin:file-attach"})
+		previous, err := db.ReplaceFile(ctx, target.Collection, target.Column, target.RecordID, &source, "", nil)
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		keep = true
+		removeStoredFiles(r, []string{previous})
+		httpx.WriteJSON(w, 201, source)
+	})))
+}

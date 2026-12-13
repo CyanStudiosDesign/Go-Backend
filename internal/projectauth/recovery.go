@@ -19,23 +19,27 @@ import (
 
 var ErrEmailUnverified = errors.New("verify your email before signing in")
 
-type emailJob struct{ email, purpose string }
+type emailJob struct{ email, purpose, redirect string }
 
-func (s *Service) enqueueEmail(email, purpose string) {
+func (s *Service) enqueueEmail(email, purpose string, redirects ...string) {
 	s.emailOnce.Do(func() {
 		s.emailQueue = make(chan emailJob, 64)
 		go func() {
 			for job := range s.emailQueue {
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				if err := s.RequestEmail(ctx, job.email, job.purpose); err != nil {
+				if err := s.RequestEmail(ctx, job.email, job.purpose, job.redirect); err != nil {
 					log.Print("Account email delivery failed; check SMTP configuration and database connectivity")
 				}
 				cancel()
 			}
 		}()
 	})
+	redirect := ""
+	if len(redirects) > 0 {
+		redirect = redirects[0]
+	}
 	select {
-	case s.emailQueue <- emailJob{email, purpose}:
+	case s.emailQueue <- emailJob{email, purpose, redirect}:
 	default:
 	}
 }
@@ -56,8 +60,8 @@ func tokenHash(token string) string {
 
 // RequestEmail uses opaque random tokens, storing only hashes. One outstanding
 // token per purpose/user is permitted. Unknown emails receive the same HTTP response.
-func (s *Service) RequestEmail(ctx context.Context, email, purpose string) error {
-	if purpose != "reset" && purpose != "verify" {
+func (s *Service) RequestEmail(ctx context.Context, email, purpose string, redirects ...string) error {
+	if purpose != "reset" && purpose != "verify" && purpose != "magic" {
 		return ErrInvalid
 	}
 	settings, err := s.GetSettings(ctx)
@@ -65,6 +69,17 @@ func (s *Service) RequestEmail(ctx context.Context, email, purpose string) error
 		return err
 	}
 	if !settings.Enabled {
+		return nil
+	}
+	redirect := ""
+	if len(redirects) > 0 {
+		redirect = redirects[0]
+	}
+	redirect, err = s.approvedRedirect(ctx, redirect)
+	if err != nil {
+		return err
+	}
+	if purpose == "magic" && (!settings.AllowLogin || !settings.AllowPasswordless || redirect == "") {
 		return nil
 	}
 	email, err = normalizeEmail(email)
@@ -83,7 +98,36 @@ func (s *Service) RequestEmail(ctx context.Context, email, purpose string) error
 	var verified bool
 	err = tx.QueryRowContext(ctx, "SELECT id,email_verified FROM auth_users WHERE email=$1 AND status='active' FOR UPDATE", email).Scan(&id, &verified)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		if purpose != "magic" || !settings.AllowRegistration {
+			return nil
+		}
+		var exists bool
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM auth_users WHERE email=$1)", email).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return nil
+		}
+		token, err := randomToken(32)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "DELETE FROM auth_magic_pending WHERE expires_at<now()")
+		if err != nil {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, `INSERT INTO auth_magic_pending(token_hash,email,redirect_to,expires_at) VALUES($1,$2,$3,now()+interval '15 minutes') ON CONFLICT(email) DO UPDATE SET token_hash=excluded.token_hash,redirect_to=excluded.redirect_to,expires_at=excluded.expires_at,created_at=now() WHERE auth_magic_pending.created_at<now()-interval '1 minute'`, tokenHash(token), email, redirect)
+		if err != nil {
+			return err
+		}
+		count, _ := result.RowsAffected()
+		if count == 0 {
+			return nil
+		}
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+		return s.mailer.Send(ctx, email, "Sign in to your account", "Open this one-time link to create your account and sign in:\n\n"+redirect+"#token="+url.QueryEscape(token)+"&type=magic")
 	}
 	if err != nil {
 		return err
@@ -106,10 +150,13 @@ func (s *Service) RequestEmail(ctx context.Context, email, purpose string) error
 		return err
 	}
 	ttl := time.Hour
+	if purpose == "magic" {
+		ttl = 15 * time.Minute
+	}
 	if purpose == "reset" {
 		ttl = 30 * time.Minute
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO auth_action_tokens(token_hash,user_id,purpose,expires_at) VALUES($1,$2,$3,$4)", tokenHash(token), id, purpose, time.Now().Add(ttl)); err != nil {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO auth_action_tokens(token_hash,user_id,purpose,expires_at,redirect_to) VALUES($1,$2,$3,$4,$5)", tokenHash(token), id, purpose, time.Now().Add(ttl), redirect); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -120,6 +167,10 @@ func (s *Service) RequestEmail(ctx context.Context, email, purpose string) error
 		page, subject = "reset", "Reset your password"
 	}
 	link := s.publicURL + "/account/" + page + "#token=" + url.QueryEscape(token)
+	if purpose == "magic" {
+		subject = "Sign in to your account"
+		link = redirect + "#token=" + url.QueryEscape(token) + "&type=magic"
+	}
 	return s.mailer.Send(ctx, email, subject, "Open this link to continue:\n\n"+link+"\n\nThis link expires and can only be used once. If you did not request it, ignore this email.")
 }
 
@@ -136,7 +187,7 @@ func (s *Service) ConfirmEmail(ctx context.Context, token, purpose, password str
 	}
 	var hash []byte
 	if purpose == "reset" {
-		if err := validatePassword(password); err != nil {
+		if err := s.checkPassword(ctx, password); err != nil {
 			return err
 		}
 	}
@@ -161,6 +212,13 @@ func (s *Service) ConfirmEmail(ctx context.Context, token, purpose, password str
 	if n, _ := result.RowsAffected(); n != 1 {
 		return ErrUnauthorized
 	}
+	operation := "password_reset"
+	if purpose == "verify" {
+		operation = "email_verified"
+	}
+	if err = beforeAuth(ctx, tx, operation, id, ""); err != nil {
+		return err
+	}
 	if purpose == "verify" {
 		_, err = tx.ExecContext(ctx, "UPDATE auth_users SET email_verified=true,updated_at=now() WHERE id=$1", id)
 	} else {
@@ -172,25 +230,38 @@ func (s *Service) ConfirmEmail(ctx context.Context, token, purpose, password str
 			_, err = tx.ExecContext(ctx, "UPDATE auth_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL", id)
 		}
 		if err == nil {
-			_, err = tx.ExecContext(ctx, "DELETE FROM auth_action_tokens WHERE user_id=$1 AND purpose='reset'", id)
+			_, err = tx.ExecContext(ctx, "DELETE FROM auth_action_tokens WHERE user_id=$1 AND purpose IN ('reset','magic')", id)
 		}
 	}
 	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	afterAuth(operation, id, "")
+	return nil
 }
 
 func (s *Service) emailRequestHandler(purpose string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Email string `json:"email"`
+			Email      string `json:"email"`
+			RedirectTo string `json:"redirect_to"`
 		}
 		if !httpx.ReadJSON(w, r, &body) {
 			return
 		}
 		// Delivery failures and unknown accounts have identical outward responses.
-		s.enqueueEmail(body.Email, purpose)
+		if _, err := s.approvedRedirect(r.Context(), body.RedirectTo); err != nil {
+			writeAuthError(w, err)
+			return
+		}
+		if purpose == "magic" && body.RedirectTo == "" {
+			writeAuthError(w, ErrInvalid)
+			return
+		}
+		s.enqueueEmail(body.Email, purpose, body.RedirectTo)
 		httpx.WriteJSON(w, http.StatusAccepted, map[string]string{"message": "If the account is eligible, an email will be sent."})
 	}
 }
@@ -204,10 +275,17 @@ func (s *Service) emailConfirmHandler(purpose string) http.HandlerFunc {
 		if !httpx.ReadJSON(w, r, &body) {
 			return
 		}
+		var redirect string
+		_ = s.db.QueryRowContext(r.Context(), "SELECT redirect_to FROM auth_action_tokens WHERE token_hash=$1 AND purpose=$2", tokenHash(body.Token), purpose).Scan(&redirect)
+		redirect, err := s.approvedRedirect(r.Context(), redirect)
+		if err != nil {
+			writeAuthError(w, err)
+			return
+		}
 		if err := s.ConfirmEmail(r.Context(), body.Token, purpose, body.Password); err != nil {
 			writeAuthError(w, err)
 			return
 		}
-		httpx.WriteJSON(w, 200, map[string]string{"message": fmt.Sprintf("%s completed", purpose)})
+		httpx.WriteJSON(w, 200, map[string]string{"message": fmt.Sprintf("%s completed", purpose), "redirect_to": redirect})
 	}
 }

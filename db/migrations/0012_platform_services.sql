@@ -1,0 +1,8 @@
+ALTER TABLE cyan_policies ADD COLUMN condition JSONB NOT NULL DEFAULT '{}';
+CREATE TABLE auth_identities(provider TEXT NOT NULL CHECK(provider IN ('google','github')),subject TEXT NOT NULL,user_id UUID NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,PRIMARY KEY(provider,subject));
+CREATE TABLE auth_oauth_states(token_hash TEXT PRIMARY KEY,browser_hash TEXT NOT NULL,provider TEXT NOT NULL,verifier TEXT NOT NULL,handoff_challenge TEXT NOT NULL,redirect_to TEXT NOT NULL,expires_at TIMESTAMPTZ NOT NULL);
+CREATE TABLE auth_handoffs(token_hash TEXT PRIMARY KEY,user_id UUID NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,challenge TEXT NOT NULL,redirect_to TEXT NOT NULL,expires_at TIMESTAMPTZ NOT NULL);
+CREATE TABLE storage_buckets(id TEXT PRIMARY KEY,public BOOLEAN NOT NULL DEFAULT FALSE,provider TEXT NOT NULL CHECK(provider IN ('local','s3')),max_bytes BIGINT NOT NULL DEFAULT 5242880 CHECK(max_bytes BETWEEN 1 AND 52428800),mime_types TEXT[] NOT NULL DEFAULT ARRAY['image/png','image/jpeg','image/webp','application/pdf','text/plain','application/octet-stream']);
+CREATE TABLE storage_objects(id UUID PRIMARY KEY,bucket_id TEXT NOT NULL REFERENCES storage_buckets(id),owner_id UUID REFERENCES auth_users(id) ON DELETE SET NULL,storage_key TEXT NOT NULL UNIQUE,filename TEXT NOT NULL,mime_type TEXT NOT NULL,size_bytes BIGINT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT now(),deleted_at TIMESTAMPTZ);
+CREATE TABLE storage_retired_keys(storage_key TEXT PRIMARY KEY,provider TEXT NOT NULL,available_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE INDEX storage_objects_bucket_idx ON storage_objects(bucket_id,created_at DESC);

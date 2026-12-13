@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/CyanStudiosDesign/Go-Backend/internal/auth"
+	"github.com/CyanStudiosDesign/Go-Backend/internal/automation"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/bootstrap"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/collectionauth"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/config"
@@ -62,6 +63,9 @@ func Run() error {
 	}
 	defer db.Close()
 
+	if err := db.EnsureApplicationTables(ctx); err != nil {
+		return fmt.Errorf("application features: %w", err)
+	}
 	authSvc := auth.New(db.DB())
 	if err := collectionauth.Configure(cfg.JWTSecret, cfg.JWTTTL); err != nil {
 		return fmt.Errorf("collection auth: %w", err)
@@ -82,6 +86,12 @@ func Run() error {
 		projectAuthSvc.ConfigureEmail(sender, publicURL)
 	}
 
+	var jobMailer automation.Sender
+	if sender != nil {
+		jobMailer = sender
+	}
+	stopJobs := automation.Start(ctx, db.DB(), jobMailer, cfg.FilesDir)
+	defer stopJobs()
 	schema := http.NewServeMux()
 	handlers.SchemaRoutes(schema)
 
@@ -99,6 +109,20 @@ func Run() error {
 		return fmt.Errorf("file storage: %w", err)
 	}
 	handlers.AdminOperations(mux, authSvc, cfg, logFile)
+	handlers.PlatformRoutes(mux, authSvc)
+	handlers.AttachManagedFile(mux, authSvc, cfg.FilesDir)
+	handlers.AutomationRoutes(mux, authSvc)
+	handlers.DeveloperTools(mux, authSvc)
+	stopBuckets, err := handlers.BucketRoutes(ctx, mux, authSvc, projectAuthSvc, cfg.FilesDir, cfg.JWTSecret)
+	if err != nil {
+		return fmt.Errorf("bucket storage: %w", err)
+	}
+	defer stopBuckets()
+	stopRealtime, err := handlers.RealtimeRoutes(ctx, mux, db.ConnectionDSN(), authSvc, projectAuthSvc)
+	if err != nil {
+		return fmt.Errorf("realtime: %w", err)
+	}
+	defer stopRealtime()
 	if err = extensions.Mount(mux, db.DB(), authSvc.RequireAuth, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			user, err := projectAuthSvc.Validate(r.Context(), projectauth.BearerToken(r))
@@ -126,8 +150,11 @@ func Run() error {
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           observability.Requests(CORS(cfg.AllowedOrigins, requestLimits(handlers.Maintenance(authSvc, handlers.WithFileStorage(cfg.FilesDir, mux)), cfg))),
+		Handler:           runtimeControl(observability.Requests(CORS(cfg.AllowedOrigins, requestLimits(handlers.Maintenance(authSvc, handlers.WithFileStorage(cfg.FilesDir, mux)), cfg))), os.Getenv("GB_CONTROL_TOKEN"), stop),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 		IdleTimeout:       60 * time.Second,
 	}
 

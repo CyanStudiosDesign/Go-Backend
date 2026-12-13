@@ -6,14 +6,24 @@
 	import Icon from '$lib/components/Icon.svelte';
 	import RecordFormModal from '$lib/components/RecordFormModal.svelte';
 	import ColumnsModal from '$lib/components/ColumnsModal.svelte';
+	import CSVModal from '$lib/components/CSVModal.svelte';
 	import ApiPreviewModal from '$lib/components/ApiPreviewModal.svelte';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import PermissionsModal from '$lib/components/PermissionsModal.svelte';
-	import type { Column, Row } from '$lib/types';
+	import type { Column, Row, Relationship } from '$lib/types';
 
 	let name = $derived(page.params.name ?? '');
 
 	let columns = $state<Column[]>([]);
+	let relations = $state<Relationship[]>([]);
+	const linkedFilter = $derived(page.url.searchParams.get('filter') ?? '');
+	$effect(() => {
+		if (name) {
+			activeFilter = linkedFilter;
+			filter = linkedFilter;
+			pageNum = 1;
+		}
+	});
 	let rows = $state<Row[]>([]);
 	let loading = $state(false);
 	let error = $state('');
@@ -29,6 +39,7 @@
 	let selected = $state<Set<number>>(new Set());
 	let columnsVersion = $state(0);
 
+	let showCSV = $state(false);
 	let showFilters = $state(false);
 	let showColumnsModal = $state(false);
 	let showApiPreview = $state(false);
@@ -48,12 +59,14 @@
 		selected = new Set();
 
 		try {
-			const [cols, data] = await Promise.all([
+			const [cols, data, links] = await Promise.all([
 				api.getColumns(name),
-				api.getRows(name, pageNum, activeSearch, sort, activeFilter)
+				api.getRows(name, pageNum, activeSearch, sort, activeFilter),
+				api.relationships(name)
 			]);
 			if (sequence !== requestSequence) return;
 			columns = cols;
+			relations = links;
 			rows = data.items;
 			totalItems = data.totalItems;
 			totalPages = data.totalPages;
@@ -121,7 +134,7 @@
 			><Icon name="lock" class="h-4 w-4" />Permissions</button
 		><button onclick={() => (showApiPreview = true)}
 			><Icon name="code" class="h-4 w-4" />API Preview</button
-		><button
+		><button class="btn" onclick={() => (showCSV = true)}>Import / export CSV</button><button
 			class="icon-button refresh-button"
 			onclick={load}
 			aria-label="Refresh records"
@@ -234,7 +247,12 @@
 									/></label
 								></th
 							>{#each columns as col (col.name)}<th
-									><span>{col.name}</span><span class="type-badge"
+									><span
+										>{col.name}{#if relations.some((r) => !r.many && r.column === col.name)}<span
+												class="ml-2 text-xs text-gray-500"
+												title="Foreign key relationship">↗</span
+											>{/if}</span
+									><span class="type-badge"
 										>{col.name === 'id'
 											? 'key'
 											: col.type
@@ -257,14 +275,19 @@
 											onchange={() => toggleRow(row.id as number)}
 										/></label
 									></td
-								>{#each columns as col (col.name)}<td
-										class="data-cell"
-										class:identifier-cell={col.name === 'id'}
-										><span
-											class:null-value={row[col.name] === null}
-											title={displayValue(kindOf(col.type), row[col.name])}
-											>{displayValue(kindOf(col.type), row[col.name])}</span
-										></td
+								>{#each columns as col (col.name)}{@const relation = relations.find(
+										(r) => !r.many && r.column === col.name
+									)}<td class="data-cell" class:identifier-cell={col.name === 'id'}>
+										{#if relation && row[col.name] !== null}<a
+												class="text-link"
+												aria-label={`View related ${relation.target} record`}
+												href={`/collections/${encodeURIComponent(relation.target)}?filter=${encodeURIComponent(JSON.stringify({ [relation.target_column]: { eq: row[col.name] } }))}`}
+												>{displayValue(kindOf(col.type), row[col.name])} ↗</a
+											>{:else}<span
+												class:null-value={row[col.name] === null}
+												title={displayValue(kindOf(col.type), row[col.name])}
+												>{displayValue(kindOf(col.type), row[col.name])}</span
+											>{/if}</td
 									>{/each}<td class="row-action"
 									><button
 										class="icon-button"
@@ -337,6 +360,7 @@
 	{/key}
 {/if}
 
+{#if showCSV}<CSVModal collection={name} onclose={() => (showCSV = false)} onimported={load} />{/if}
 {#if showApiPreview}
 	<ApiPreviewModal collection={name} {columns} onclose={() => (showApiPreview = false)} />
 {/if}

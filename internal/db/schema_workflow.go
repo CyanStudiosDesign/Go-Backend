@@ -12,15 +12,19 @@ import (
 )
 
 type CollectionSchema struct {
-	Name         string            `json:"name"`
-	Columns      []Column          `json:"columns"`
-	Constraints  []Constraint      `json:"constraints"`
-	Indexes      []Index           `json:"indexes"`
-	Rules        []CollectionRule  `json:"rules"`
-	Fields       []FieldPermission `json:"fields"`
-	AuthIdentity string            `json:"auth_identity,omitempty"`
+	PrimaryKey   []string              `json:"primary_key,omitempty"`
+	Policies     []Policy              `json:"policies"`
+	Validations  map[string]Validation `json:"validations"`
+	Name         string                `json:"name"`
+	Columns      []Column              `json:"columns"`
+	Constraints  []Constraint          `json:"constraints"`
+	Indexes      []Index               `json:"indexes"`
+	Rules        []CollectionRule      `json:"rules"`
+	Fields       []FieldPermission     `json:"fields"`
+	AuthIdentity string                `json:"auth_identity,omitempty"`
 }
 type Schema struct {
+	Roles       []RoleDefinition   `json:"roles,omitempty"`
 	Version     int                `json:"version"`
 	Collections []CollectionSchema `json:"collections"`
 	Hash        string             `json:"hash,omitempty"`
@@ -50,6 +54,11 @@ func schemaHash(s Schema) string {
 }
 func exportSchema() (Schema, error) {
 	s := Schema{Version: 1, Collections: []CollectionSchema{}}
+	var err error
+	s.Roles, err = RoleDefinitions()
+	if err != nil {
+		return s, err
+	}
 	tables, err := GetTables()
 	if err != nil {
 		return s, err
@@ -57,6 +66,10 @@ func exportSchema() (Schema, error) {
 	sort.Strings(tables)
 	for _, table := range tables {
 		c := CollectionSchema{Name: table}
+		c.PrimaryKey, err = PrimaryKey(table)
+		if err != nil {
+			return s, err
+		}
 		c.Columns, err = GetColumns(table)
 		if err != nil {
 			return s, err
@@ -127,6 +140,14 @@ func exportSchema() (Schema, error) {
 		if err != nil {
 			return s, err
 		}
+		c.Policies, err = Policies(table)
+		if err != nil {
+			return s, err
+		}
+		c.Validations, err = Validations(table)
+		if err != nil {
+			return s, err
+		}
 		c.AuthIdentity, _ = GetAuthCollection(table)
 		s.Collections = append(s.Collections, c)
 	}
@@ -166,6 +187,16 @@ func validateSchema(s Schema) error {
 			}
 			if column.File != nil {
 				if column.Type != "FILE" || column.File.MaxBytes < 1 || column.File.MaxBytes > 50<<20 || len(column.File.MIMETypes) == 0 || len(column.File.MIMETypes) > 20 {
+					return ErrInvalid
+				}
+			}
+		}
+		if len(c.PrimaryKey) > 0 {
+			if _, err := identifiers(c.PrimaryKey); err != nil {
+				return err
+			}
+			for _, name := range c.PrimaryKey {
+				if !seen[name] {
 					return ErrInvalid
 				}
 			}
@@ -258,12 +289,15 @@ func validateSchema(s Schema) error {
 			return ErrInvalid
 		}
 	}
-	return nil
+	return validateApplicationSchema(s)
 }
 func planSchema(current, target Schema) (SchemaPlan, error) {
 	p := SchemaPlan{CurrentHash: current.Hash, Changes: []string{}, Warnings: append([]string{}, current.Warnings...)}
 	if err := validateSchema(target); err != nil {
 		return p, err
+	}
+	if !sameSchemaValue(current.Roles, target.Roles) && target.Roles != nil {
+		p.Changes = append(p.Changes, "update role definitions")
 	}
 	old := map[string]CollectionSchema{}
 	next := map[string]CollectionSchema{}
@@ -276,6 +310,9 @@ func planSchema(current, target Schema) (SchemaPlan, error) {
 			p.Changes = append(p.Changes, "create collection "+c.Name)
 		} else if !sameSchemaValue(previous, c) {
 			p.Changes = append(p.Changes, "alter collection "+c.Name)
+			if len(c.PrimaryKey) > 0 && !sameSchemaValue(previous.PrimaryKey, c.PrimaryKey) {
+				p.Destructive = true
+			}
 			cols := map[string]Column{}
 			for _, column := range c.Columns {
 				cols[column.Name] = column
@@ -434,7 +471,7 @@ func ApplySchema(target Schema, expectedHash string, allowDestructive bool) (Sch
 			if err = exec("DROP TABLE " + tableSQL(c.Name) + " RESTRICT"); err != nil {
 				return plan, nil, err
 			}
-			for _, meta := range []string{"file_fields", "collection_rules", "collection_sessions", "auth_collections", "field_permissions", "managed_constraints"} {
+			for _, meta := range []string{"file_fields", "collection_rules", "collection_sessions", "auth_collections", "field_permissions", "managed_constraints", "cyan_policies", "cyan_validations"} {
 				if err = exec("DELETE FROM "+quote(meta)+" WHERE table_name=$1", c.Name); err != nil {
 					return plan, nil, err
 				}
@@ -571,6 +608,14 @@ func ApplySchema(target Schema, expectedHash string, allowDestructive bool) (Sch
 			if err = exec("CREATE " + unique + "INDEX " + quote(index.Name) + " ON " + tableSQL(c.Name) + " (" + cols + ")"); err != nil {
 				return plan, nil, err
 			}
+		}
+	}
+	if err = applyApplicationSchema(tx, target); err != nil {
+		return plan, nil, err
+	}
+	for _, collection := range target.Collections {
+		if err = AttachAudit(tx, collection.Name); err != nil {
+			return plan, nil, err
 		}
 	}
 	return plan, keys, tx.Commit()

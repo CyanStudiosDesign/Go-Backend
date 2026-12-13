@@ -7,7 +7,6 @@
 	import { collections } from '$lib/collections.svelte';
 	import { api } from '$lib/api';
 	import ThemeToggle from '$lib/components/ThemeToggle.svelte';
-	import BrandMark from '$lib/components/BrandMark.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import NewCollectionModal from '$lib/components/NewCollectionModal.svelte';
 	import HealthIndicator from '$lib/components/HealthIndicator.svelte';
@@ -15,7 +14,7 @@
 	let search = $state(''),
 		showNewCollection = $state(false),
 		mobileOpen = $state(false),
-		projectName = $state('Cyan Backend'),
+		projectName = $state('Harbour'),
 		compact = $state(false);
 	let sidebar = $state<HTMLElement>();
 	function closeNavigation() {
@@ -43,7 +42,13 @@
 	const navigation = [
 		{ href: '/', label: 'Overview', icon: 'overview' },
 		{ href: '/authentication', label: 'Authentication', icon: 'shield' },
-		{ href: '/files', label: 'Files', icon: 'folder' }
+		{ href: '/files', label: 'Files', icon: 'folder' },
+		{ href: '/buckets', label: 'Storage Buckets', icon: 'folder' },
+		{ href: '/roles', label: 'Roles & members', icon: 'users' },
+		{ href: '/automations', label: 'Automations', icon: 'activity' },
+		{ href: '/audit', label: 'Audit history', icon: 'document' },
+		{ href: '/sql', label: 'SQL Editor', icon: 'code' },
+		{ href: '/api-explorer', label: 'API Explorer', icon: 'code' }
 	];
 	const systemNavigation = [
 		{ href: '/logs', label: 'Error Logs', icon: 'activity' },
@@ -93,7 +98,10 @@
 		media.addEventListener('change', update);
 		api
 			.projectSettings()
-			.then((data) => (projectName = data.settings.name))
+			.then(
+				(data) =>
+					(projectName = data.settings.name === 'Cyan Backend' ? 'Harbour' : data.settings.name)
+			)
 			.catch(() => {});
 		return () => media.removeEventListener('change', update);
 	});
@@ -126,11 +134,7 @@
 			class="workspace-sidebar"
 			aria-label="Workspace navigation"
 		>
-			<a href="/" class="brand"
-				><span class="brand-mark"><BrandMark /></span><span
-					><strong>Cyan</strong><span class="brand-caption">Backend</span></span
-				></a
-			>
+			<a href="/" class="brand"><strong>Harbour</strong></a>
 			<button
 				class="icon-button mobile-close"
 				aria-label="Close navigation"
@@ -226,7 +230,7 @@
 			</header>
 			<main id="main-content" class="app-content" tabindex="-1">{@render children()}</main>
 			<footer class="workspace-footer">
-				<span>Cyan Backend</span><span>Your infrastructure. Your control.</span>
+				<span>Harbour</span><span>Your infrastructure. Your control.</span>
 			</footer>
 		</div>
 	</div>
@@ -238,7 +242,6 @@
 			}}
 		/>{/if}
 {:else}<div class="session-loading">
-		<span class="brand-mark">C</span>
 		<p>Opening your workspace…</p>
 	</div>{/if}
 
@@ -264,36 +267,19 @@
 		padding: 24px 16px 16px;
 		z-index: var(--z-modal);
 	}
+	.workspace-sidebar > * {
+		flex-shrink: 0;
+	}
 	.brand {
 		display: flex;
 		align-items: center;
 		gap: 12px;
 		padding: 0 10px 24px;
 	}
-	.brand-mark {
-		display: grid;
-		place-items: center;
-		background: transparent;
-		color: var(--color-fg);
-		width: 36px;
-		height: 36px;
-		border-radius: var(--radius-lg);
-		flex-shrink: 0;
-	}
-	.brand-mark :global(svg) {
-		width: 25px;
-		height: 25px;
-	}
 	.brand strong {
 		font-size: 1.375rem;
 		letter-spacing: -0.06em;
 		font-weight: 650;
-	}
-	.brand-caption {
-		font-size: var(--text-xs);
-		color: var(--secondary);
-		margin-left: 7px;
-		font-weight: 450;
 	}
 	.project-switcher {
 		display: flex;
@@ -374,10 +360,10 @@
 	}
 	.collections-navigation {
 		margin-top: 32px;
-		flex: 1;
+		flex: 1 0 auto;
 		display: flex;
 		flex-direction: column;
-		min-height: 80px;
+		min-height: 220px;
 	}
 	.nav-section-heading {
 		display: flex;
@@ -425,6 +411,7 @@
 		background: var(--surface);
 	}
 	.collection-list {
+		min-height: 96px;
 		overflow-y: auto;
 		max-height: 35vh;
 	}

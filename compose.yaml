@@ -1,0 +1,30 @@
+services:
+  database:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: cyan
+      POSTGRES_USER: cyan
+      POSTGRES_PASSWORD: ${CYAN_DATABASE_PASSWORD:?Set CYAN_DATABASE_PASSWORD}
+    volumes:
+      - database:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cyan -d cyan"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  backend:
+    build: .
+    environment:
+      GB_MODE: external
+      GB_EXTERNAL_DSN: ${CYAN_DATABASE_DSN:?Set CYAN_DATABASE_DSN with database hostname database}
+      GB_HOST: 0.0.0.0
+      GB_PUBLIC_URL: ${CYAN_PUBLIC_URL:-http://localhost:8080}
+      GB_ALLOWED_ORIGINS: ${CYAN_ALLOWED_ORIGINS:-http://localhost:5173}
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: ["backend:/home/cyan/data"]
+    depends_on:
+      database:
+        condition: service_healthy
+volumes:
+  database:
+  backend:

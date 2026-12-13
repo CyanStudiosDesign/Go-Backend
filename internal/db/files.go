@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/CyanStudiosDesign/Go-Backend/pkg/hooks"
 	"github.com/lib/pq"
 )
 
@@ -139,13 +140,14 @@ func ReplaceFile(ctx context.Context, table, column string, id int, file *FileOb
 		where += " AND " + quote(ownerColumn) + "=$2"
 		args = append(args, owner)
 	}
-	tx, err := db.BeginTx(ctx, nil)
+	where += " AND " + ScopePredicate(ctx, "update", &args)
+	tx, err := BeginRecords(ctx)
 	if err != nil {
 		return "", err
 	}
 	defer tx.Rollback()
 	var previous sql.NullString
-	err = tx.QueryRowContext(ctx, "SELECT "+quote(column)+" FROM "+tableSQL(table)+" WHERE "+where+" FOR UPDATE", args...).Scan(&previous)
+	err = tx.QueryRowContext(ctx, "SELECT "+quote(column)+" FROM "+tableSQL(table)+" AS __cyan_row WHERE "+where+" FOR UPDATE", args...).Scan(&previous)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
@@ -154,6 +156,21 @@ func ReplaceFile(ctx context.Context, table, column string, id int, file *FileOb
 	}
 	if len(expected) > 0 && expected[0] != "" && (!previous.Valid || previous.String != expected[0]) {
 		return "", fmt.Errorf("%w: file changed; refresh the file list", ErrInvalid)
+	}
+	before, err := LockRecord(ctx, tx, table, "update", id, ownerColumn, owner)
+	if err != nil {
+		return "", err
+	}
+	var proposed any
+	if file != nil {
+		proposed = file.ID
+	}
+	event := hooks.Event{Collection: table, Operation: "update", ID: id, Actor: CurrentScope(ctx).Actor, Before: before, Values: map[string]any{column: proposed}}
+	if err = hooks.RunBefore(ctx, tx, &event); err != nil {
+		return "", fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	if len(event.Values) != 1 || fmt.Sprint(event.Values[column]) != fmt.Sprint(proposed) {
+		return "", fmt.Errorf("%w: file hooks cannot replace the uploaded file reference", ErrInvalid)
 	}
 	oldKey := ""
 	if previous.Valid && uuidValue.MatchString(previous.String) {
@@ -173,5 +190,17 @@ func ReplaceFile(ctx context.Context, table, column string, id int, file *FileOb
 	if _, err = tx.ExecContext(ctx, "UPDATE "+tableSQL(table)+" SET "+quote(column)+"=$1 WHERE id=$2", newID, id); err != nil {
 		return "", err
 	}
-	return oldKey, tx.Commit()
+	after, err := LockRecord(ctx, tx, table, "update", id, ownerColumn, owner)
+	if err != nil {
+		return "", err
+	}
+	event.After = after
+	if err = ValidateRules(table, after); err != nil {
+		return "", err
+	}
+	if err = tx.Commit(); err != nil {
+		return "", err
+	}
+	AfterCommit([]hooks.Event{event})
+	return oldKey, nil
 }

@@ -16,6 +16,13 @@
 		{ method: 'PATCH', label: 'Update record', path: `/api/${collection}/{id}` },
 		{ method: 'DELETE', label: 'Delete record', path: `/api/${collection}/{id}` },
 		{ method: 'POST', label: 'Bulk CRUD', path: `/api/${collection}/bulk` },
+		{
+			method: 'POST',
+			label: 'Read, update or delete by primary key',
+			path: `/api/${collection}/by-key`
+		},
+		{ method: 'POST', label: 'Upsert record', path: `/api/${collection}/upsert` },
+		{ method: 'GET', label: 'Realtime event stream', path: `/api/${collection}/realtime` },
 		...columns
 			.filter((c) => c.type === 'FILE')
 			.flatMap((c) =>
@@ -35,7 +42,11 @@
 				<div class="mb-1 flex gap-2 text-xs">
 					<strong>{endpoint.method}</strong><span class="text-gray-500">{endpoint.label}</span>
 				</div>
-				<code class="text-sm break-all">{endpoint.path}</code>
+				<code class="text-sm break-all">{endpoint.path}</code><a
+					class="mt-2 block text-sm text-link"
+					href={`/api-explorer?method=${endpoint.method}&path=${encodeURIComponent(endpoint.path)}`}
+					>Try request →</a
+				>
 			</div>
 		{/each}
 	</div>

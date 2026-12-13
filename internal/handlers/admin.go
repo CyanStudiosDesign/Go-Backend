@@ -26,7 +26,7 @@ func AdminOperations(mux *http.ServeMux, admin *auth.Service, cfg *config.Config
 			status = 503
 			state = "disconnected"
 		}
-		httpx.WriteJSON(w, status, map[string]any{"database": state, "pool": db.DB().Stats(), "time": time.Now()})
+		httpx.WriteJSON(w, status, map[string]any{"database": state, "pool": db.DB().Stats(), "mutation_pool": db.TransactionPool().Stats(), "time": time.Now()})
 	})
 	handle("GET /admin/settings", func(w http.ResponseWriter, r *http.Request) {
 		s, err := db.GetProjectSettings()

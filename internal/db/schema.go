@@ -57,12 +57,12 @@ func safeDefault(value string) (string, error) {
 }
 
 func schemaTx() (*sql.Tx, error) {
-	tx, err := db.Begin()
+	tx, err := TransactionPool().Begin()
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.Exec("SELECT pg_advisory_xact_lock(851972026)"); err == nil {
-		_, err = tx.Exec("SET LOCAL standard_conforming_strings=on; SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='60s'")
+	if _, err = tx.Exec("SET LOCAL standard_conforming_strings=on; SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='60s'"); err == nil {
+		_, err = tx.Exec("SELECT pg_advisory_xact_lock(851972026)")
 	}
 	if err != nil {
 		tx.Rollback()
@@ -99,10 +99,13 @@ func RenameTable(oldName, newName string) error {
 	if _, err = tx.Exec("ALTER TABLE " + tableSQL(oldName) + " RENAME TO " + quote(newName)); err != nil {
 		return err
 	}
-	for _, table := range []string{"file_fields", "auth_collections", "collection_rules", "collection_sessions", "field_permissions", "managed_constraints"} {
+	for _, table := range []string{"file_fields", "auth_collections", "collection_rules", "collection_sessions", "field_permissions", "managed_constraints", "cyan_policies", "cyan_validations"} {
 		if _, err = tx.Exec("UPDATE "+quote(table)+" SET table_name=$1 WHERE table_name=$2", newName, oldName); err != nil {
 			return err
 		}
+	}
+	if _, err = tx.Exec("UPDATE cyan_integrations SET collection=$1 WHERE collection=$2", newName, oldName); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -150,10 +153,13 @@ func PatchColumn(table, oldName string, patch ColumnPatch) error {
 		return fmt.Errorf("%w: FILE columns must be nullable and have no default", ErrInvalid)
 	}
 	if patch.Name != oldName {
+		if err = conditionColumnTx(tx, table, oldName, patch.Name); err != nil {
+			return err
+		}
 		if _, err = tx.Exec("ALTER TABLE " + tableSQL(table) + " RENAME COLUMN " + quote(oldName) + " TO " + quote(patch.Name)); err != nil {
 			return err
 		}
-		for _, change := range []struct{ table, column string }{{"file_fields", "column_name"}, {"collection_rules", "owner_column"}, {"auth_collections", "identity_column"}, {"field_permissions", "column_name"}, {"field_permissions", "owner_column"}} {
+		for _, change := range []struct{ table, column string }{{"file_fields", "column_name"}, {"collection_rules", "owner_column"}, {"auth_collections", "identity_column"}, {"field_permissions", "column_name"}, {"field_permissions", "owner_column"}, {"cyan_policies", "column_name"}, {"cyan_validations", "column_name"}} {
 			if _, err = tx.Exec("UPDATE "+quote(change.table)+" SET "+quote(change.column)+"=$1 WHERE table_name=$2 AND "+quote(change.column)+"=$3", patch.Name, table, oldName); err != nil {
 				return err
 			}
@@ -264,8 +270,11 @@ func DeleteColumn(table, column string) ([]string, error) {
 	if _, err = tx.Exec("LOCK TABLE " + tableSQL(table) + " IN ACCESS EXCLUSIVE MODE"); err != nil {
 		return nil, err
 	}
+	if err = conditionColumnTx(tx, table, column, ""); err != nil {
+		return nil, err
+	}
 	var used bool
-	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM collection_rules WHERE table_name=$1 AND owner_column=$2 UNION ALL SELECT 1 FROM auth_collections WHERE table_name=$1 AND identity_column=$2 UNION ALL SELECT 1 FROM field_permissions WHERE table_name=$1 AND owner_column=$2)`, table, column).Scan(&used); err != nil {
+	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM collection_rules WHERE table_name=$1 AND owner_column=$2 UNION ALL SELECT 1 FROM auth_collections WHERE table_name=$1 AND identity_column=$2 UNION ALL SELECT 1 FROM field_permissions WHERE table_name=$1 AND owner_column=$2 UNION ALL SELECT 1 FROM cyan_policies WHERE table_name=$1 AND column_name=$2)`, table, column).Scan(&used); err != nil {
 		return nil, err
 	}
 	if used {
@@ -296,6 +305,9 @@ func DeleteColumn(table, column string) ([]string, error) {
 		return nil, err
 	}
 	if _, err = tx.Exec("DELETE FROM field_permissions WHERE table_name=$1 AND (column_name=$2 OR owner_column=$2)", table, column); err != nil {
+		return nil, err
+	}
+	if _, err = tx.Exec("DELETE FROM cyan_validations WHERE table_name=$1 AND column_name=$2", table, column); err != nil {
 		return nil, err
 	}
 	if err = pruneConstraints(tx); err != nil {
@@ -370,6 +382,9 @@ func CreateIndex(table string, index Index) error {
 }
 
 func DeleteIndex(table, name string) error {
+	if strings.HasPrefix(name, "cyan_locator_") {
+		return fmt.Errorf("%w: stable record locator index is protected", ErrInvalid)
+	}
 	if err := writableTable(table); err != nil {
 		return err
 	}

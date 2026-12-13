@@ -30,6 +30,10 @@ func bulkRoute(admin *auth.Service, users *projectauth.Service) http.Handler {
 					if item.Values == nil {
 						item.Values = map[string]any{}
 					}
+					if err := materializeDefaults(item.Values); err != nil {
+						handleError(w, err)
+						return
+					}
 					if err := protectOwnership(r, item.Values, request.Operation == "create"); err != nil {
 						handleError(w, err)
 						return
