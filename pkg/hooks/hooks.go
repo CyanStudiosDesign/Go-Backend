@@ -9,14 +9,24 @@ import (
 	"sync"
 )
 
+type depthKey struct{}
+
+func WithDepth(ctx context.Context, depth int) context.Context {
+	return context.WithValue(ctx, depthKey{}, depth)
+}
+func Depth(ctx context.Context) int { depth, _ := ctx.Value(depthKey{}).(int); return depth }
+
 type Event struct {
-	Collection string
-	Operation  string
-	ID         int
-	Actor      string
-	Before     map[string]any
-	Values     map[string]any
-	After      map[string]any
+	Context     context.Context
+	ScriptDepth int
+	Children    []Event
+	Collection  string
+	Operation   string
+	ID          int
+	Actor       string
+	Before      map[string]any
+	Values      map[string]any
+	After       map[string]any
 }
 type Before func(context.Context, *sql.Tx, *Event) error
 type After func(context.Context, Event)

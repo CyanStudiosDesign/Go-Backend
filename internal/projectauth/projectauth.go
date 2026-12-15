@@ -169,6 +169,7 @@ func validatePassword(password string) error {
 }
 
 func (s *Service) Register(ctx context.Context, email, password string, metadata map[string]any) (*User, error) {
+	ctx = withAuthEvents(ctx)
 	settings, err := s.GetSettings(ctx)
 	if err != nil {
 		return nil, err
@@ -227,7 +228,7 @@ func (s *Service) Register(ctx context.Context, email, password string, metadata
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
-	afterAuth("signup", user.ID, user.Email)
+	afterAuth(ctx, "signup", user.ID, user.Email)
 	if settings.RequireEmailVerification {
 		s.enqueueEmail(user.Email, "verify")
 	}
@@ -278,6 +279,7 @@ func (s *Service) Login(ctx context.Context, email, password string) (string, ti
 }
 
 func (s *Service) newSession(ctx context.Context, user User, settings Settings) (string, time.Time, *User, error) {
+	ctx = withAuthEvents(ctx)
 	sessionID, err := randomToken(24)
 	if err != nil {
 		return "", time.Time{}, nil, err
@@ -326,7 +328,7 @@ func (s *Service) newSession(ctx context.Context, user User, settings Settings) 
 	if err := tx.Commit(); err != nil {
 		return "", time.Time{}, nil, err
 	}
-	afterAuth("signin", user.ID, user.Email)
+	afterAuth(ctx, "signin", user.ID, user.Email)
 	user.LastSignInAt = &now
 	return token, expiresAt, &user, nil
 }
@@ -403,6 +405,7 @@ func sessionValidationError(queryErr error, revokedAt sql.NullTime, expiresAt ti
 }
 
 func (s *Service) Logout(ctx context.Context, token string) error {
+	ctx = withAuthEvents(ctx)
 	claims, err := s.parseToken(token, true)
 	if err != nil {
 		return ErrUnauthorized
@@ -427,11 +430,12 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	afterAuth("signout", claims.Subject, "")
+	afterAuth(ctx, "signout", claims.Subject, "")
 	return nil
 }
 
 func (s *Service) ChangePassword(ctx context.Context, token, currentPassword, newPassword string) error {
+	ctx = withAuthEvents(ctx)
 	user, err := s.Validate(ctx, token)
 	if err != nil {
 		return err
@@ -479,7 +483,7 @@ func (s *Service) ChangePassword(ctx context.Context, token, currentPassword, ne
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	afterAuth("password_change", user.ID, user.Email)
+	afterAuth(ctx, "password_change", user.ID, user.Email)
 	return nil
 }
 
@@ -549,6 +553,7 @@ func (s *Service) GetUser(ctx context.Context, id string) (*User, error) {
 }
 
 func (s *Service) SetUserStatus(ctx context.Context, id, status string) (*User, error) {
+	ctx = withAuthEvents(ctx)
 	if status != StatusActive && status != StatusDisabled {
 		return nil, fmt.Errorf("%w: invalid status", ErrInvalid)
 	}
@@ -586,11 +591,12 @@ func (s *Service) SetUserStatus(ctx context.Context, id, status string) (*User, 
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	afterAuth(operation, id, "")
+	afterAuth(ctx, operation, id, "")
 	return s.GetUser(ctx, id)
 }
 
 func (s *Service) DeleteUser(ctx context.Context, id string) error {
+	ctx = withAuthEvents(ctx)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -616,7 +622,7 @@ func (s *Service) DeleteUser(ctx context.Context, id string) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	afterAuth("user_deleted", id, email)
+	afterAuth(ctx, "user_deleted", id, email)
 	return nil
 }
 

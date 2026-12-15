@@ -175,6 +175,7 @@ func (s *Service) RequestEmail(ctx context.Context, email, purpose string, redir
 }
 
 func (s *Service) ConfirmEmail(ctx context.Context, token, purpose, password string) error {
+	ctx = withAuthEvents(ctx)
 	if len(token) < 32 || len(token) > 200 || (purpose != "reset" && purpose != "verify") {
 		return ErrUnauthorized
 	}
@@ -239,7 +240,7 @@ func (s *Service) ConfirmEmail(ctx context.Context, token, purpose, password str
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	afterAuth(operation, id, "")
+	afterAuth(ctx, operation, id, "")
 	return nil
 }
 

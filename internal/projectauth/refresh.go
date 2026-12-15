@@ -72,6 +72,7 @@ func (s *Service) issueRefresh(ctx context.Context, accessToken string) (string,
 	return token, expiry, tx.Commit()
 }
 func (s *Service) Refresh(ctx context.Context, token string) (string, time.Time, string, time.Time, error) {
+	ctx = withAuthEvents(ctx)
 	deny := func(err error) (string, time.Time, string, time.Time, error) {
 		return "", time.Time{}, "", time.Time{}, err
 	}
@@ -139,7 +140,7 @@ func (s *Service) Refresh(ctx context.Context, token string) (string, time.Time,
 	if err = tx.Commit(); err != nil {
 		return deny(err)
 	}
-	afterAuth("refresh", user, "")
+	afterAuth(ctx, "refresh", user, "")
 	return accessToken, accessExpiry, next, expiry, nil
 }
 func (s *Service) refreshHandler(w http.ResponseWriter, r *http.Request) {
@@ -158,6 +159,7 @@ func (s *Service) refreshHandler(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, map[string]any{"access_token": token, "expires_at": expiry, "refresh_token": refresh, "refresh_expires_at": refreshExpiry, "token_type": "bearer"})
 }
 func (s *Service) logoutAllHandler(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(withAuthEvents(r.Context()))
 	user, err := s.Validate(r.Context(), BearerToken(r))
 	if err != nil {
 		writeAuthError(w, err)
@@ -181,6 +183,6 @@ func (s *Service) logoutAllHandler(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, err)
 		return
 	}
-	afterAuth("signout_all", user.ID, user.Email)
+	afterAuth(r.Context(), "signout_all", user.ID, user.Email)
 	httpx.WriteJSON(w, 200, map[string]bool{"logged_out": true})
 }

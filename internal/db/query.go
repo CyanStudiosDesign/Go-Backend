@@ -314,12 +314,18 @@ func ListRows(ctx context.Context, table string, q url.Values, ownerColumn strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	tx, err := TransactionPool().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return nil, err
+	session := CurrentRecordSession(ctx)
+	var tx *sql.Tx
+	if session != nil {
+		tx = session.Tx
+	} else {
+		tx, err = TransactionPool().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+		if err != nil {
+			return nil, err
+		}
+		defer tx.Rollback()
 	}
-	defer tx.Rollback()
-	event := hooks.Event{Collection: table, Operation: "read", Actor: CurrentScope(ctx).Actor, Values: map[string]any{}}
+	event := hooks.Event{ScriptDepth: hooks.Depth(ctx), Collection: table, Operation: "read", Actor: CurrentScope(ctx).Actor, Values: map[string]any{}}
 	if err = hooks.RunBefore(ctx, tx, &event); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
@@ -341,15 +347,21 @@ func ListRows(ctx context.Context, table string, q url.Values, ownerColumn strin
 	if err != nil {
 		return nil, err
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
+	if session == nil {
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
 	}
 	if cursorMode && len(result.Items) > perPage {
 		result.Items = result.Items[:perPage]
 		result.NextCursor = base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprint(result.Items[perPage-1]["id"])))
 	}
 	event.After = map[string]any{"items": result.Items}
-	AfterCommit([]hooks.Event{event})
+	if session != nil {
+		*session.Events = append(*session.Events, event)
+	} else {
+		AfterCommit([]hooks.Event{event})
+	}
 	result.TotalPages = (result.TotalItems + perPage - 1) / perPage
 	return result, nil
 }

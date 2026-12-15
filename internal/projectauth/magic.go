@@ -8,6 +8,7 @@ import (
 )
 
 func (s *Service) magicHandler(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(withAuthEvents(r.Context()))
 	var body struct {
 		Token string `json:"token"`
 	}
@@ -80,7 +81,7 @@ func (s *Service) magicHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if created {
-		afterAuth("signup", id, "")
+		afterAuth(r.Context(), "signup", id, "")
 	}
 	user, err := s.GetUser(r.Context(), id)
 	if err != nil {

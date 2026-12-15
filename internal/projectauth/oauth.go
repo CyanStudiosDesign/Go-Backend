@@ -181,6 +181,7 @@ func oauthIdentity(ctx context.Context, name string, p oauthProvider, access str
 	return subject, email, err
 }
 func (s *Service) oauthCallback(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(withAuthEvents(r.Context()))
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	name := r.PathValue("provider")
@@ -298,7 +299,7 @@ func (s *Service) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if created {
-		afterAuth("signup", id, email)
+		afterAuth(r.Context(), "signup", id, email)
 	}
 	http.Redirect(w, r, redirect+"#oauth_token="+url.QueryEscape(handoff), 302)
 }

@@ -33,6 +33,7 @@ type EmbeddedConfig struct {
 }
 
 type Config struct {
+	ProjectDir   string
 	Mode         Mode
 	DataDir      string
 	PoolMaxOpen  int
@@ -72,6 +73,7 @@ func Load(fs *flag.FlagSet) (*Config, error) {
 		fs = flag.NewFlagSet(os.Args[0], flag.ExitOnError)
 	}
 
+	projectDir := fs.String("project-dir", envOrDefault("GB_PROJECT_DIR", "."), "project extension source/build directory")
 	mode := fs.String("mode", envOrDefault("GB_MODE", string(ModeEmbedded)), "database mode: embedded or external")
 	dataDir := fs.String("data-dir", envOrDefault("GB_DATA_DIR", defaultDataDir()), "base directory for the embedded Postgres cluster (contains data/ and runtime/)")
 	pgDataPath := fs.String("pg-data-path", os.Getenv("GB_PG_DATA_PATH"), "optional Postgres data directory override")
@@ -145,6 +147,10 @@ func Load(fs *flag.FlagSet) (*Config, error) {
 		return nil, fmt.Errorf("refresh TTL must be between 5 minutes and 365 days")
 	}
 
+	cfg.ProjectDir, err = filepath.Abs(*projectDir)
+	if err != nil {
+		return nil, err
+	}
 	absDataDir, err := filepath.Abs(*dataDir)
 	if err != nil {
 		return nil, fmt.Errorf("resolving data dir: %w", err)

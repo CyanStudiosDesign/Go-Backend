@@ -680,3 +680,29 @@ CYAN_PLATFORM_TEST_CONFIG (private environment JSON) and optional
 CYAN_PLATFORM_TEST_URL; use only disposable data with SMTP captured in
 GB_DATA_DIR/mail.json and a mock S3 service. It creates test users/collections/objects.
 Docker's daemon was unavailable, and real S3 credentials/providers were not tested.
+
+
+## Project extensions API v1 (v0.5.0)
+
+The setup executable reports `extensionsApi: 1` in `--runtime-info`. CLI 1.1.0
+compiles project JS/TS into `.harbour/extensions/manifest.json` and hashed IIFE
+bundles. The server verifies API version, hashes and entry definitions before
+activating a generation. SDK 0.5.0 exports the typed server definition helpers.
+Release the backend before publishing the dependent CLI and project templates.
+
+Routes are mounted below `/api/custom/project/`; the `project` Go extension name
+is reserved. Loopback reload control requires the per-instance control secret.
+The normal maintenance, CORS and rate-limit middleware still applies. Requests
+pin one generation, and a failed reload keeps the previous generation active.
+Before hooks reuse the original database transaction; after hooks run after
+commit. A minimum metadata pool capacity is enforced for shared transactions.
+
+Limits: 128 entrypoints, 2 MiB per bundle, 256 VM stack frames, five seconds per
+invocation, eight nested script calls. Each invocation gets a fresh Goja VM;
+there is no persistent global state, Node environment or outbound fetch API.
+These bounds do not provide hard heap isolation: only trusted project authors
+should write scripts. Back up project source separately from database snapshots.
+
+Focused checks: `go test ./internal/projectscripts ./internal/handlers
+./internal/projectauth ./internal/server ./pkg/hooks ./pkg/authhooks ./pkg/jobs`,
+SDK `npm test`, CLI `node --test tests/extensions.test.js`.

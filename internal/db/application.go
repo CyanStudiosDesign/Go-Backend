@@ -113,7 +113,7 @@ func MutateRecord(ctx context.Context, tx *sql.Tx, table, operation string, id i
 			values[name] = DefaultValue{}
 		}
 	}
-	e := hooks.Event{Collection: table, Operation: operation, ID: id, Actor: CurrentScope(ctx).Actor, Values: values}
+	e := hooks.Event{Context: context.WithoutCancel(ctx), ScriptDepth: hooks.Depth(ctx), Collection: table, Operation: operation, ID: id, Actor: CurrentScope(ctx).Actor, Values: values}
 	fail := func(err error) (map[string]any, []string, hooks.Event, error) { return nil, nil, e, err }
 	if err := writableTable(table); err != nil {
 		return fail(err)
@@ -284,9 +284,14 @@ func sortStrings(v []string) {
 }
 func AfterCommit(events []hooks.Event) {
 	for _, e := range events {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		parent := e.Context
+		if parent == nil {
+			parent = context.Background()
+		}
+		ctx, cancel := context.WithTimeout(hooks.WithDepth(context.WithoutCancel(parent), e.ScriptDepth), 5*time.Second)
 		hooks.RunAfter(ctx, e)
 		cancel()
+		AfterCommit(e.Children)
 	}
 }
 

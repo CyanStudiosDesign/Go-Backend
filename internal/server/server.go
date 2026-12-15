@@ -30,6 +30,7 @@ import (
 	"github.com/CyanStudiosDesign/Go-Backend/internal/mailer"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/observability"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/projectauth"
+	"github.com/CyanStudiosDesign/Go-Backend/internal/projectscripts"
 	"github.com/CyanStudiosDesign/Go-Backend/pkg/extensions"
 	"github.com/CyanStudiosDesign/Go-Backend/web"
 )
@@ -86,6 +87,18 @@ func Run() error {
 		projectAuthSvc.ConfigureEmail(sender, publicURL)
 	}
 
+	scriptHost := &handlers.ScriptHost{Admin: authSvc, Users: projectAuthSvc, FilesDir: cfg.FilesDir, Secret: cfg.JWTSecret}
+	scriptRuntime, err := projectscripts.New(cfg.ProjectDir, scriptHost)
+	if err != nil {
+		return fmt.Errorf("project extensions: %w", err)
+	}
+	defer scriptRuntime.Close()
+	scriptRuntime.Register()
+	for _, name := range extensions.Names() {
+		if name == "project" {
+			return fmt.Errorf("Go extension name project is reserved for project scripts")
+		}
+	}
 	var jobMailer automation.Sender
 	if sender != nil {
 		jobMailer = sender
@@ -150,7 +163,7 @@ func Run() error {
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           runtimeControl(observability.Requests(CORS(cfg.AllowedOrigins, requestLimits(handlers.Maintenance(authSvc, handlers.WithFileStorage(cfg.FilesDir, mux)), cfg))), os.Getenv("GB_CONTROL_TOKEN"), stop),
+		Handler:           runtimeControl(observability.Requests(CORS(cfg.AllowedOrigins, requestLimits(handlers.Maintenance(authSvc, handlers.WithFileStorage(cfg.FilesDir, scriptRuntime.Handler(mux))), cfg))), os.Getenv("GB_CONTROL_TOKEN"), stop, scriptRuntime.ControlHandler()),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
 		WriteTimeout:      60 * time.Second,

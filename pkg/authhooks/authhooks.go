@@ -6,11 +6,13 @@ package authhooks
 import (
 	"context"
 	"database/sql"
+	"github.com/CyanStudiosDesign/Go-Backend/pkg/hooks"
 	"log/slog"
 	"sync"
 )
 
 type Event struct {
+	Children  *[]hooks.Event
 	Operation string
 	UserID    string
 	Email     string

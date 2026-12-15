@@ -42,7 +42,8 @@ func withResolver(admin *auth.Service, users *projectauth.Service, next http.Han
 			}
 			return authorized, nil
 		})
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), resolverKey{}, resolve)))
+		candidate := r.WithContext(context.WithValue(r.Context(), resolverKey{}, resolve))
+        next.ServeHTTP(w, candidate.WithContext(context.WithValue(candidate.Context(), scriptRequestKey{},candidate)))
 	})
 }
 func resolveCollection(r *http.Request, table, operation string) (*http.Request, error) {

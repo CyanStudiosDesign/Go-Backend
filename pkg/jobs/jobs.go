@@ -16,6 +16,20 @@ type Handler func(context.Context, json.RawMessage) error
 var mu sync.RWMutex
 var handlers = map[string]Handler{}
 
+type provider struct {
+	names func() []string
+	run   func(context.Context, string, json.RawMessage) error
+}
+
+var providers []provider
+
+// RegisterProvider lets a runtime replace its project handlers without mutating Go registrations.
+func RegisterProvider(names func() []string, run func(context.Context, string, json.RawMessage) error) {
+	mu.Lock()
+	defer mu.Unlock()
+	providers = append(providers, provider{names, run})
+}
+
 func Register(name string, handler Handler) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -30,8 +44,16 @@ func Register(name string, handler Handler) {
 func Run(ctx context.Context, name string, payload json.RawMessage) error {
 	mu.RLock()
 	handler := handlers[name]
+	dynamic := append([]provider{}, providers...)
 	mu.RUnlock()
 	if handler == nil {
+		for _, p := range dynamic {
+			for _, candidate := range p.names() {
+				if candidate == name {
+					return p.run(ctx, name, payload)
+				}
+			}
+		}
 		return fmt.Errorf("job handler is not registered")
 	}
 	return handler(ctx, payload)
@@ -65,6 +87,9 @@ func Names() []string {
 	mu.RLock()
 	defer mu.RUnlock()
 	names := []string{}
+	for _, p := range providers {
+		names = append(names, p.names()...)
+	}
 	for name := range handlers {
 		names = append(names, name)
 	}
