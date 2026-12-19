@@ -4,8 +4,6 @@ package db
 import (
 	"database/sql"
 	"errors"
-	"fmt"
-	"time"
 )
 
 // CollectionRule is a persisted CRUD permission for a table.
@@ -40,44 +38,6 @@ func TableHasColumn(tableName, column string) (bool, error) {
 	return exists, err
 }
 
-// SetColumnNotNull applies a NOT NULL constraint to an existing column.
-func SetColumnNotNull(tableName, column string) error {
-	if err := validateIdentifier(tableName); err != nil {
-		return err
-	}
-	if err := validateIdentifier(column); err != nil {
-		return err
-	}
-	if isInternalTable(tableName) {
-		return ErrNotFound
-	}
-
-	_, err := db.Exec("ALTER TABLE " + tableSQL(tableName) +
-		" ALTER COLUMN " + quote(column) + " SET NOT NULL")
-	return err
-}
-
-// SetAuthCollection records the identity column for an auth collection.
-func SetAuthCollection(tableName, identityColumn string) error {
-	if err := validateIdentifier(tableName); err != nil {
-		return err
-	}
-	if err := validateIdentifier(identityColumn); err != nil {
-		return err
-	}
-	if isInternalTable(tableName) {
-		return ErrNotFound
-	}
-
-	_, err := db.Exec(`
-		INSERT INTO auth_collections (table_name, identity_column)
-		VALUES ($1, $2)
-		ON CONFLICT (table_name) DO UPDATE
-		SET identity_column = EXCLUDED.identity_column
-	`, tableName, identityColumn)
-	return err
-}
-
 // GetAuthCollection returns the configured identity column.
 func GetAuthCollection(tableName string) (string, error) {
 	if err := validateIdentifier(tableName); err != nil {
@@ -96,45 +56,6 @@ func GetAuthCollection(tableName string) (string, error) {
 		return "", ErrNotFound
 	}
 	return identityColumn, err
-}
-
-// CreateCollectionSession persists a revocable JWT identifier.
-func CreateCollectionSession(jti, tableName string, rowID int, expiresAt time.Time) error {
-	if jti == "" || rowID < 1 {
-		return fmt.Errorf("%w: invalid collection session", ErrInvalid)
-	}
-	if err := validateIdentifier(tableName); err != nil {
-		return err
-	}
-
-	_, err := db.Exec(`
-		INSERT INTO collection_sessions (jti, table_name, row_id, expires_at)
-		VALUES ($1, $2, $3, $4)
-	`, jti, tableName, rowID, expiresAt)
-	return err
-}
-
-// GetCollectionSession returns the identity and expiry stored for a jti.
-func GetCollectionSession(jti string) (string, int, time.Time, error) {
-	var tableName string
-	var rowID int
-	var expiresAt time.Time
-
-	err := db.QueryRow(`
-		SELECT table_name, row_id, expires_at
-		FROM collection_sessions
-		WHERE jti = $1
-	`, jti).Scan(&tableName, &rowID, &expiresAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", 0, time.Time{}, ErrNotFound
-	}
-	return tableName, rowID, expiresAt, err
-}
-
-// DeleteCollectionSession revokes a collection JWT.
-func DeleteCollectionSession(jti string) error {
-	_, err := db.Exec("DELETE FROM collection_sessions WHERE jti = $1", jti)
-	return err
 }
 
 // SetCollectionRule upserts a table operation rule.

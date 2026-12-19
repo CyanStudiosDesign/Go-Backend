@@ -35,7 +35,7 @@ func (s *Service) EnsureSigningKey(ctx context.Context) error {
 		return err
 	}
 	if previous != "" && previous != fingerprint {
-		if _, err = tx.ExecContext(ctx, "UPDATE auth_sessions SET revoked_at=now() WHERE revoked_at IS NULL; DELETE FROM auth_refresh_tokens; DELETE FROM collection_sessions"); err != nil {
+		if _, err = tx.ExecContext(ctx, "UPDATE auth_sessions SET revoked_at=now() WHERE revoked_at IS NULL; DELETE FROM auth_refresh_tokens"); err != nil {
 			return err
 		}
 	}

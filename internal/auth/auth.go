@@ -51,7 +51,11 @@ func (s *Service) HasAdmin(ctx context.Context) (bool, error) {
 }
 
 func (s *Service) CreateAdmin(ctx context.Context, email, password string) error {
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	email, err := NormalizeAdminEmail(email)
+	if err != nil {
+		return err
+	}
+	hash, err := hashAdminPassword(password)
 	if err != nil {
 		return err
 	}
@@ -59,11 +63,11 @@ func (s *Service) CreateAdmin(ctx context.Context, email, password string) error
 	_, err = s.db.ExecContext(
 		ctx,
 		"INSERT INTO admin_users (email, password_hash) VALUES ($1, $2)",
-		strings.ToLower(email),
+		email,
 		string(hash),
 	)
 
-	return err
+	return explainAdminWrite(err)
 }
 
 // Login verifies credentials and creates a new session, returning the

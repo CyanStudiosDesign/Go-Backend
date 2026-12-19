@@ -1,7 +1,9 @@
 name: Backend release
 on:
   push:
+    branches: [main]
     tags: ['v*']
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,13 +25,19 @@ jobs:
       - run: npm run check
         working-directory: dashboard
       - run: go test ./...
-      - run: node scripts/release.mjs --all
-      - uses: actions/upload-artifact@v4
+      - if: github.event_name != 'pull_request'
+        run: node scripts/release.mjs --all
+      - if: github.event_name != 'pull_request'
+        run: sha256sum --check SHA256SUMS
+        working-directory: dist/assets
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
         with:
           name: backend-release
           path: dist/assets/*
 
   windows:
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: windows-latest
     timeout-minutes: 15
@@ -48,9 +56,37 @@ jobs:
       - run: go test ./internal/server
       - run: node scripts/native-runtime-smoke.mjs
 
+  compatibility:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: backend-release
+          path: dist/assets
+      - name: Check candidate with the published CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist/linux_amd64
+          install -m 755 dist/assets/cyan-server_linux_amd64 dist/linux_amd64/cyan-server
+          install -m 755 dist/assets/cyan-setup_linux_amd64 dist/linux_amd64/cyan-setup
+          export CYAN_PREVIOUS_RELEASE="$(gh release view --json tagName --jq .tagName)"
+          export CYAN_CANDIDATE_VERSION="$(node -e 'const [a,b,c] = process.env.CYAN_PREVIOUS_RELEASE.slice(1).split(".").map(Number); console.log("v"+a+"."+b+"."+(c+1))')"
+          node scripts/cli-release-smoke.mjs
+
   publish:
-    needs: [build, windows]
-    if: startsWith(github.ref, 'refs/tags/')
+    needs: [build, windows, compatibility]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    concurrency:
+      group: harbour-release-publish
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -63,4 +99,40 @@ jobs:
       - name: Publish verified release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/assets/* --generate-notes
+        run: |
+          (cd dist/assets && sha256sum --check SHA256SUMS)
+          releases="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
+          tag="$GITHUB_REF_NAME"
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+            if [[ "$head" != "$GITHUB_SHA" ]]; then
+              echo "A newer main commit will handle publishing."
+              exit 0
+            fi
+            refs="$(git ls-remote --tags --refs origin)"
+            while IFS=$'\t' read -r sha ref; do
+              if [[ "$sha" == "$GITHUB_SHA" ]] && jq -e --arg tag "${ref#refs/tags/}"                 'any(.[]; .draft == false and .tag_name == $tag)' <<< "$releases" >/dev/null; then
+                echo "This commit already has a release."
+                exit 0
+              fi
+            done <<< "$refs"
+            export CYAN_RELEASE_TAGS="$(cut -f2 <<< "$refs" | sed 's|^refs/tags/||')"
+            tag="$(node -e 'const tags = process.env.CYAN_RELEASE_TAGS.split(/\n/).filter(t => /^v[0-9]+\.[0-9]+\.[0-9]+$/.test(t)).map(t => t.slice(1).split(".").map(Number)).sort((a,b) => b[0]-a[0] || b[1]-a[1] || b[2]-a[2]); const [a,b,c] = tags[0] || [0,0,0]; console.log("v"+a+"."+b+"."+(c+1))')"
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists."
+            exit 0
+          fi
+          chmod +x dist/assets/cyan-setup_linux_amd64
+          info="$(dist/assets/cyan-setup_linux_amd64 --runtime-info)"
+          minimum="$(jq -r .minimumCliVersion <<< "$info")"
+          jq -n --arg version "$tag" --arg minimum "$minimum" '{version:$version,minimumCliVersion:$minimum}' > dist/assets/compatibility.json
+          channel=(--latest)
+          if [[ "$minimum" != 1.1.0 || "$tag" == *-* ]]; then
+            channel=(--prerelease --latest=false)
+          fi
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" >/dev/null
+          fi
+          gh release create "$tag" dist/assets/* --verify-tag --generate-notes "${channel[@]}"

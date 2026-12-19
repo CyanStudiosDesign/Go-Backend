@@ -22,7 +22,6 @@ import (
 	"github.com/CyanStudiosDesign/Go-Backend/internal/auth"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/automation"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/bootstrap"
-	"github.com/CyanStudiosDesign/Go-Backend/internal/collectionauth"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/config"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/db"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/handlers"
@@ -68,9 +67,6 @@ func Run() error {
 		return fmt.Errorf("application features: %w", err)
 	}
 	authSvc := auth.New(db.DB())
-	if err := collectionauth.Configure(cfg.JWTSecret, cfg.JWTTTL); err != nil {
-		return fmt.Errorf("collection auth: %w", err)
-	}
 	projectAuthSvc, err := projectauth.New(db.DB(), cfg.JWTSecret, cfg.JWTTTL)
 	if err != nil {
 		return fmt.Errorf("project auth: %w", err)
@@ -110,13 +106,11 @@ func Run() error {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Cyan-Instance", os.Getenv("GB_INSTANCE_ID"))
 		handlers.HealthHandler(w, r)
 	})
 	authSvc.Routes(mux)
 	projectAuthSvc.PublicRoutes(mux)
 	projectAuthSvc.AdminRoutes(mux, authSvc.RequireAuth)
-	collectionauth.Routes(mux)
 	handlers.ProtectedAPIRoutes(mux, authSvc, projectAuthSvc)
 	if err := handlers.FileRoutes(mux, authSvc, projectAuthSvc, cfg.FilesDir); err != nil {
 		return fmt.Errorf("file storage: %w", err)
@@ -170,6 +164,12 @@ func Run() error {
 		MaxHeaderBytes:    1 << 20,
 		IdleTimeout:       60 * time.Second,
 	}
+
+	next := srv.Handler
+	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Cyan-Instance", os.Getenv("GB_INSTANCE_ID"))
+		next.ServeHTTP(w, r)
+	})
 
 	serveErr := make(chan error, 1)
 	go func() {

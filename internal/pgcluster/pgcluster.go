@@ -26,6 +26,7 @@ func New(cfg config.EmbeddedConfig) *Cluster {
 	ep := embeddedpostgres.NewDatabase(
 		embeddedpostgres.DefaultConfig().
 			Version(V).
+			Logger(os.Stderr).
 			Port(uint32(cfg.Port)).
 			// postgres exists after initdb and is the library's special case
 			// that skips CREATE DATABASE. Using template1 causes first-run

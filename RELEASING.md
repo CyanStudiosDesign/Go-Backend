@@ -706,3 +706,21 @@ should write scripts. Back up project source separately from database snapshots.
 Focused checks: `go test ./internal/projectscripts ./internal/handlers
 ./internal/projectauth ./internal/server ./pkg/hooks ./pkg/authhooks ./pkg/jobs`,
 SDK `npm test`, CLI `node --test tests/extensions.test.js`.
+
+## Automatic releases and CLI compatibility
+
+Merges to main build the dashboard and runtime binaries, verify checksums,
+run the Windows native runtime check, and exercise install and upgrade with
+the npm CLI declared by the setup binary's `minimumCliVersion`. GitHub publishes
+the next patch tag for the tested commit. Explicit version tags still work.
+Backend releases include `compatibility.json`, and the CLI also checks the
+minimum from the verified setup binary before activating an upgrade.
+
+CLI versions released before compatibility checks still follow GitHub's latest
+stable release. The workflow publishes a prerelease if the minimum rises
+above the legacy 1.1.0 baseline. Review the distribution plan before promoting
+such a release to latest.
+
+Legacy collection authentication endpoints and token validation have been
+retired. App users use project-wide authentication. Legacy database tables and
+metadata are retained, and schema exports still preserve old identity metadata.

@@ -249,16 +249,6 @@ export const api = {
 		}),
 	getAuthSessions: () => request<AuthSession[]>('/auth/sessions'),
 
-	// Legacy collection-scoped authentication remains callable for existing
-	// projects, but new configuration lives under the project Authentication area.
-	getAuthStatus: (table: string) =>
-		request<{ identity_column: string }>(`/tables/${encodeURIComponent(table)}/auth`),
-	enableAuth: (table: string, identityColumn: string) =>
-		request<{ message: string; identity_column: string }>(
-			`/tables/${encodeURIComponent(table)}/auth`,
-			{ method: 'POST', body: JSON.stringify({ identity_column: identityColumn }) }
-		),
-
 	getRules: (table: string) =>
 		request<CollectionRule[]>(`/tables/${encodeURIComponent(table)}/rules`),
 	setRule: (table: string, operation: string, rule: string, ownerColumn?: string) =>

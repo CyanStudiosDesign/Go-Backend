@@ -8,7 +8,11 @@ import (
 )
 
 func main() {
-	if err := server.Run(); err != nil {
+	run := server.Run
+	if len(os.Args) == 3 && os.Args[1] == "--local-proxy" {
+		run = func() error { return serveLocalProxy(os.Args[2]) }
+	}
+	if err := run(); err != nil {
 		slog.Error("server stopped with error", "error", err)
 		os.Exit(1)
 	}

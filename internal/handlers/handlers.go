@@ -11,7 +11,6 @@ import (
 	"github.com/lib/pq"
 
 	"github.com/CyanStudiosDesign/Go-Backend/internal/auth"
-	"github.com/CyanStudiosDesign/Go-Backend/internal/collectionauth"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/db"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/httpx"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/permissions"
@@ -36,10 +35,6 @@ type RelationshipRequest struct {
 	Column          string `json:"column"`
 	ReferenceTable  string `json:"reference_table"`
 	ReferenceColumn string `json:"reference_column"`
-}
-
-type EnableAuthRequest struct {
-	IdentityColumn string `json:"identity_column"`
 }
 
 type SetRuleRequest struct {
@@ -364,36 +359,6 @@ func AddRowHandler(w http.ResponseWriter, r *http.Request)    { writeRecord(w, r
 func UpdateRowHandler(w http.ResponseWriter, r *http.Request) { writeRecord(w, r, "update") }
 func DeleteRowHandler(w http.ResponseWriter, r *http.Request) { writeRecord(w, r, "delete") }
 
-func EnableAuthHandler(w http.ResponseWriter, r *http.Request) {
-	var request EnableAuthRequest
-	if !httpx.ReadJSON(w, r, &request) {
-		return
-	}
-	if request.IdentityColumn == "" {
-		httpx.WriteError(w, http.StatusBadRequest, "identity_column is required")
-		return
-	}
-	if err := collectionauth.EnableAuth(r.PathValue("name"), request.IdentityColumn); err != nil {
-		handleError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]string{
-		"message":         "collection auth enabled",
-		"identity_column": request.IdentityColumn,
-	})
-}
-
-func GetAuthStatusHandler(w http.ResponseWriter, r *http.Request) {
-	identityColumn, err := db.GetAuthCollection(r.PathValue("name"))
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]string{
-		"identity_column": identityColumn,
-	})
-}
-
 func SetRuleHandler(w http.ResponseWriter, r *http.Request) {
 	var request SetRuleRequest
 	if !httpx.ReadJSON(w, r, &request) {
@@ -591,8 +556,6 @@ func SchemaRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /tables/{name}/columns/{column}", UpdateColumnHandler)
 
 	mux.HandleFunc("POST /tables/{name}/relationships", CreateRelationshipHandler)
-	mux.HandleFunc("POST /tables/{name}/auth", EnableAuthHandler)
-	mux.HandleFunc("GET /tables/{name}/auth", GetAuthStatusHandler)
 	mux.HandleFunc("PUT /tables/{name}/rules/{operation}", SetRuleHandler)
 	mux.HandleFunc("GET /tables/{name}/rules", GetRulesHandler)
 	mux.HandleFunc("PUT /tables/{name}/files/{column}", SetFileFieldHandler)

@@ -8,7 +8,6 @@ import (
 	"net/http"
 
 	"github.com/CyanStudiosDesign/Go-Backend/internal/auth"
-	"github.com/CyanStudiosDesign/Go-Backend/internal/collectionauth"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/db"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/httpx"
 	"github.com/CyanStudiosDesign/Go-Backend/internal/permissions"
@@ -126,18 +125,8 @@ func collectionAccess(adminAuth *auth.Service, userAuth *projectauth.Service, op
 			if user, err := userAuth.Validate(r.Context(), projectauth.BearerToken(r)); err == nil {
 				granted.OwnerValue = user.ID
 			} else {
-				// Keep previously issued collection-scoped tokens working while
-				// project-wide authentication becomes the canonical identity source.
-				identity, legacyErr := collectionauth.Validate(collectionauth.BearerToken(r))
-				if legacyErr != nil {
-					httpx.WriteError(w, http.StatusUnauthorized, "user authentication required")
-					return
-				}
-				if !identityMatchesRule(collection, ownerColumn, rule, identity) {
-					httpx.WriteError(w, http.StatusUnauthorized, "token is not valid for this collection")
-					return
-				}
-				granted.OwnerValue = identity.RowID
+				httpx.WriteError(w, http.StatusUnauthorized, "user authentication required")
+				return
 			}
 		}
 
@@ -164,30 +153,4 @@ func requestOperation(method string) string {
 	default:
 		return ""
 	}
-}
-
-func identityMatchesRule(collection, ownerColumn, rule string, identity *collectionauth.Identity) bool {
-	if rule == permissions.RuleAuthenticated {
-		return identity.TableName == collection
-	}
-
-	if rule != permissions.RuleOwner {
-		return true
-	}
-
-	target, err := db.ForeignKeyTarget(collection, ownerColumn)
-	if err == nil {
-		return identity.TableName == target
-	}
-	if !errors.Is(err, db.ErrNotFound) {
-		return false
-	}
-
-	// If no foreign key expresses the owner collection, auth collections
-	// still require their own token. Plain data tables accept the authenticated
-	// identity and compare its row id to owner_column in the handler.
-	if _, err := db.GetAuthCollection(collection); err == nil {
-		return identity.TableName == collection
-	}
-	return true
 }
