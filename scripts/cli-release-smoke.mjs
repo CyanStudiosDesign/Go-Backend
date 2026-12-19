@@ -26,6 +26,8 @@ async function request(route, status, options = {}) {
   const response = await fetch('http://127.0.0.1:' + config.server.port + route, {
     signal: AbortSignal.timeout(10000),
     ...options,
+    // Use a fresh socket across CLI commands that restart the backend.
+    headers: { ...options.headers, Connection: 'close' },
   });
   assert.equal(response.status, status, route);
   return response;
