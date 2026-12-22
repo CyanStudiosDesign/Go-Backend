@@ -1,110 +1,27 @@
 <script lang="ts">
-	import { api } from '$lib/api';
-	import Icon from '$lib/components/Icon.svelte';
-
-	let source = $state(`{
-  "version": 1,
-  "collections": [],
-  "roles": []
-}`);
-	let plan = $state<{ current_hash: string; changes: string[]; destructive: boolean; warnings: string[] } | null>(null);
-	let error = $state('');
-	let message = $state('');
-	let busy = $state(false);
-	let allowDestructive = $state(false);
-
-	function parse() {
-		try {
-			const value = JSON.parse(source);
-			if (!value || typeof value !== 'object') throw new Error('Schema must be a JSON object.');
-			return value;
-		} catch (e) {
-			throw new Error(e instanceof Error ? e.message : 'Invalid JSON schema.');
-		}
-	}
-
-	async function preview() {
-		busy = true;
-		error = '';
-		message = '';
-		try {
-			plan = await api.schemaPlan(parse());
-			message = 'Schema validated. Review the plan before applying it.';
-		} catch (e) {
-			plan = null;
-			error = e instanceof Error ? e.message : 'Schema validation failed.';
-		} finally {
-			busy = false;
-		}
-	}
-
-	async function apply() {
-		if (!plan) return;
-		busy = true;
-		error = '';
-		message = '';
-		try {
-			const result = await api.schemaApply(parse(), plan.current_hash, allowDestructive);
-			plan = { ...plan, ...result };
-			message = 'Schema applied successfully.';
-		} catch (e) {
-			error = e instanceof Error ? e.message : 'Schema apply failed.';
-		} finally {
-			busy = false;
-		}
-	}
+ import { api } from '$lib/api';
+ import Icon from '$lib/components/Icon.svelte';
+ type Column={name:string;type:string;required?:boolean;default?:string;unique?:boolean}; type Collection={name:string;columns?:Column[]}; type Schema={version?:number;collections?:Collection[];roles?:unknown[]}; type Plan={current_hash:string;changes:string[];destructive:boolean;warnings:string[]};
+ let source=$state(`{\n  "version": 1,\n  "collections": [],\n  "roles": []\n}`), model=$state<Schema|null>(null), selected=$state(''), plan=$state<Plan|null>(null), error=$state(''), message=$state(''), busy=$state(false), allowDestructive=$state(false);
+ let lines=$derived(source.split('\n').length), active=$derived(model?.collections?.find((c)=>c.name===selected));
+ function parse():Schema { try { const value=JSON.parse(source); if(!value||typeof value!=='object') throw Error('Schema must be a JSON object.'); return value; } catch(e) { throw Error(e instanceof Error?e.message:'Invalid JSON schema.'); } }
+ function groups(changes:string[]) { const result=new Map<string,string[]>(); for(const change of changes){const name=change.split(' ')[2]?.split('.')[0]??'Schema'; result.set(name,[...(result.get(name)??[]),change]);} return [...result.entries()]; }
+ function sync(){ source=JSON.stringify(model,null,2); }
+ function addColumn(){if(!active)return;active.columns??=[];active.columns.push({name:'new_column',type:'TEXT'});model={...model!};sync();}
+ function update(i:number,key:keyof Column,event:Event){if(!active?.columns)return;const el=event.currentTarget as HTMLInputElement|HTMLSelectElement;const c=active.columns[i];if(key==='required'||key==='unique')c[key]=(el as HTMLInputElement).checked;else if(el.value)c[key]=el.value;else delete c[key];model={...model!};sync();}
+ function remove(i:number){if(!active?.columns)return;active.columns.splice(i,1);model={...model!};sync();}
+ async function run(){busy=true;error='';message='';try{const value=parse();model=value;selected=selected||value.collections?.[0]?.name||'';plan=await api.schemaPlan(value);message='Schema checked. Review the plan before applying it.';}catch(e){plan=null;error=e instanceof Error?e.message:'Schema validation failed.';}finally{busy=false;}}
+ async function apply(){if(!plan)return;busy=true;error='';message='';try{plan={...plan,...await api.schemaApply(parse(),plan.current_hash,allowDestructive)};message='Schema applied successfully.';}catch(e){error=e instanceof Error?e.message:'Schema apply failed.';}finally{busy=false;}}
 </script>
-
 <svelte:head><title>Schema Builder · Harbour</title></svelte:head>
-
 <div class="page-container schema-page">
-	<header class="page-header">
-		<div>
-			<p class="eyebrow">Database design</p>
-			<h1 class="page-title mt-2">Schema Builder</h1>
-			<p class="page-description">Paste an AI-generated schema, review the migration, then apply it to Harbour.</p>
-		</div>
-	</header>
-
-	{#if error}<p class="notice error" role="alert">{error}</p>{/if}
-	{#if message}<p class="notice success" aria-live="polite">{message}</p>{/if}
-
-	<div class="schema-grid">
-		<section class="panel editor-panel">
-			<div class="panel-heading">
-				<div><h2>Schema definition</h2><p>JSON is accepted. Include collections, relationships, roles, and permissions.</p></div>
-				<Icon name="code" class="h-4 w-4 text-gray-500" />
-			</div>
-			<textarea aria-label="Schema JSON" bind:value={source} spellcheck="false"></textarea>
-			<div class="editor-actions"><button class="btn secondary" disabled={busy} onclick={preview}>{busy ? 'Checking…' : 'Preview diff'}</button></div>
-		</section>
-
-		<section class="panel plan-panel">
-			<div class="panel-heading"><div><h2>Review plan</h2><p>Nothing changes until you apply an approved plan.</p></div><Icon name="document" class="h-4 w-4 text-gray-500" /></div>
-			{#if plan}
-				{#if plan.changes.length}<ul class="changes">{#each plan.changes as change}<li>{change}</li>{/each}</ul>{:else}<p class="empty">No changes detected.</p>{/if}
-				{#if plan.warnings.length}<div class="warnings"><strong>Warnings</strong><ul>{#each plan.warnings as warning}<li>{warning}</li>{/each}</ul></div>{/if}
-				<label class="destructive"><input type="checkbox" bind:checked={allowDestructive} /> Allow destructive changes</label>
-				<button class="btn primary apply" disabled={busy || (plan.destructive && !allowDestructive)} onclick={apply}>{busy ? 'Applying…' : 'Apply schema'}</button>
-			{:else}<p class="empty">Paste a schema and choose Preview diff to generate a safe migration plan.</p>{/if}
-		</section>
-	</div>
+ <header class="page-header builder-header"><div><p class="eyebrow">Database design</p><h1 class="page-title mt-2">Schema Builder</h1><p class="page-description">Design collections, relationships, and permissions with a reviewed migration plan.</p></div><button class="run-button" disabled={busy} onclick={run}><Icon name="play" class="h-4 w-4" />{busy?'Running…':'Run'}</button></header>
+ {#if error}<p class="notice error" role="alert">{error}</p>{/if}{#if message}<p class="notice success" aria-live="polite">{message}</p>{/if}
+ <div class="schema-grid"><section class="panel editor-panel"><div class="panel-heading"><div><h2>Schema definition</h2><p>Paste AI-generated JSON. Run validates and plans changes without applying them.</p></div><Icon name="code" class="h-4 w-4 text-gray-500" /></div><div class="code-editor"><div class="line-numbers" aria-hidden="true">{#each Array(lines) as _,i}<span>{i+1}</span>{/each}</div><textarea aria-label="Schema JSON" bind:value={source} spellcheck="false" oninput={()=>plan=null}></textarea></div><div class="editor-actions"><button class="btn secondary" onclick={()=>{try{source=JSON.stringify(parse(),null,2);error='';}catch(e){error=e instanceof Error?e.message:'Invalid JSON';}}}>Format JSON</button><button class="btn secondary" onclick={()=>navigator.clipboard?.writeText(source)}>Copy</button></div></section>
+ <section class="panel plan-panel"><div class="panel-heading"><div><h2>Review plan</h2><p>Nothing changes until you apply an approved plan.</p></div><Icon name="document" class="h-4 w-4 text-gray-500" /></div>{#if plan}<div class="summary-grid"><div><strong>{plan.changes.length}</strong><span>changes</span></div><div><strong>{groups(plan.changes).length}</strong><span>collections</span></div><div><strong>{plan.warnings.length}</strong><span>warnings</span></div><div class:danger={plan.destructive}><strong>{plan.destructive?'!':'0'}</strong><span>destructive</span></div></div>{#each groups(plan.changes) as group}<details class="change-group" open><summary>{group[0]}<span>{group[1].length}</span></summary><ul>{#each group[1] as change}<li>{change}</li>{/each}</ul></details>{/each}{#if plan.warnings.length}<div class="warnings"><strong>Warnings</strong><ul>{#each plan.warnings as warning}<li>{warning}</li>{/each}</ul></div>{/if}<label class="destructive"><input type="checkbox" bind:checked={allowDestructive} /> Allow destructive changes</label><button class="btn primary apply" disabled={busy||(plan.destructive&&!allowDestructive)} onclick={apply}>{busy?'Applying…':'Apply schema'}</button>{:else}<p class="empty">Paste or edit a schema, then press Run to generate a safe migration plan.</p>{/if}</section></div>
+ <section class="panel column-panel"><div class="panel-heading"><div><h2>Column editor</h2><p>Load a collection to edit common column properties. JSON remains the source of truth.</p></div><button class="btn secondary" disabled={!model} onclick={addColumn}><Icon name="plus" class="h-3.5 w-3.5" />Add column</button></div>{#if !model}<p class="empty">Press Run to load collections into the column editor.</p>{:else}<div class="collection-select"><label for="collection">Collection</label><select id="collection" bind:value={selected}>{#each model.collections??[] as collection}<option value={collection.name}>{collection.name}</option>{/each}</select></div>{#if active?.columns?.length}<div class="columns-table"><div class="column-head"><span>Name</span><span>Type</span><span>Required</span><span>Default</span><span>Unique</span><span></span></div>{#each active.columns as column,i}<div class="column-row"><input aria-label="Column name" value={column.name} onblur={(e)=>update(i,'name',e)} /><select aria-label="Column type" value={column.type} onchange={(e)=>update(i,'type',e)}>{#each ['TEXT','VARCHAR(255)','INTEGER','BIGINT','NUMERIC','BOOLEAN','DATE','TIMESTAMPTZ','JSONB','UUID','FILE'] as type}<option value={type}>{type}</option>{/each}</select><label class="check"><input type="checkbox" checked={column.required??false} onchange={(e)=>update(i,'required',e)} />Required</label><input aria-label="Default value" placeholder="NULL" value={column.default??''} onblur={(e)=>update(i,'default',e)} /><label class="check"><input type="checkbox" checked={column.unique??false} onchange={(e)=>update(i,'unique',e)} />Unique</label><button class="icon-button" aria-label={`Delete ${column.name}`} onclick={()=>remove(i)}><Icon name="trash" class="h-4 w-4" /></button></div>{/each}</div>{:else}<p class="empty">No columns yet. Add the first column.</p>{/if}{/if}</section>
 </div>
-
 <style>
-	.schema-page { max-width: 1180px; }
-	.schema-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(320px, .9fr); gap: 20px; }
-	.panel-heading p { margin-top: 5px; color: var(--secondary); font-size: var(--text-xs); line-height: 1.5; }
-	textarea { min-height: 520px; width: 100%; resize: vertical; padding: 20px 24px; border: 0; border-top: 1px solid var(--separator); background: var(--canvas); color: var(--primary); font: 13px/1.7 var(--font-mono); outline: none; }
-	.editor-actions { display: flex; justify-content: flex-end; padding: 16px 20px; border-top: 1px solid var(--separator); }
-	.plan-panel { min-height: 300px; }
-	.empty { padding: 24px; color: var(--secondary); font-size: var(--text-sm); line-height: 1.6; }
-	.changes { margin: 0; padding: 20px 28px 12px 42px; font: 12px/1.7 var(--font-mono); }
-	.warnings { margin: 12px 20px; padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent); border-radius: 10px; color: var(--warning); font-size: var(--text-xs); }
-	.warnings ul { margin: 8px 0 0; padding-left: 18px; }
-	.destructive { display: flex; align-items: center; gap: 9px; margin: 18px 20px; font-size: var(--text-sm); }
-	.apply { margin: 0 20px 20px; }
-	.notice.error { color: var(--danger); }
-	.notice.success { color: var(--success); }
-	@media (max-width: 880px) { .schema-grid { grid-template-columns: 1fr; } textarea { min-height: 360px; } }
+ .schema-page{max-width:1240px}.builder-header{display:flex;align-items:flex-start;justify-content:space-between;gap:20px}.run-button{display:inline-flex;align-items:center;gap:9px;border:1px solid var(--primary);border-radius:999px;padding:12px 20px;background:var(--primary);color:var(--canvas);font-weight:650;white-space:nowrap}.run-button:disabled{opacity:.55}.schema-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(360px,.9fr);gap:20px}.panel-heading{gap:16px}.panel-heading p{margin-top:5px;color:var(--secondary);font-size:var(--text-xs);line-height:1.5}.code-editor{display:flex;min-height:520px;border-top:1px solid var(--separator);background:var(--canvas)}.line-numbers{width:48px;padding:20px 10px;color:var(--secondary);text-align:right;user-select:none;font:13px/1.7 var(--font-mono);opacity:.6}.line-numbers span{display:block}textarea{min-height:520px;flex:1;resize:vertical;padding:20px 18px 20px 10px;border:0;background:transparent;color:var(--primary);font:13px/1.7 var(--font-mono);outline:none}.editor-actions{display:flex;justify-content:flex-end;gap:8px;padding:14px 20px;border-top:1px solid var(--separator)}.plan-panel{min-height:300px}.empty{padding:24px;color:var(--secondary);font-size:var(--text-sm);line-height:1.6}.summary-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;margin:16px;border:1px solid var(--separator);border-radius:10px;overflow:hidden}.summary-grid div{padding:13px 10px;background:var(--canvas);text-align:center}.summary-grid strong,.summary-grid span{display:block}.summary-grid strong{font-size:20px}.summary-grid span{margin-top:3px;color:var(--secondary);font-size:10px;text-transform:uppercase}.summary-grid .danger strong{color:var(--danger)}.change-group{margin:8px 16px;border:1px solid var(--separator);border-radius:9px;overflow:hidden}.change-group summary{display:flex;justify-content:space-between;padding:11px 13px;cursor:pointer;font-size:var(--text-sm);font-weight:600}.change-group summary span{color:var(--secondary)}.change-group ul{margin:0;padding:10px 24px 12px 30px;border-top:1px solid var(--separator);font:11px/1.7 var(--font-mono)}.warnings{margin:12px 16px;padding:14px;border:1px solid color-mix(in srgb,var(--warning) 40%,transparent);border-radius:10px;color:var(--warning);font-size:var(--text-xs)}.warnings ul{margin:8px 0 0;padding-left:18px}.destructive{display:flex;align-items:center;gap:9px;margin:18px 16px;font-size:var(--text-sm)}.apply{margin:0 16px 16px}.column-panel{margin-top:20px}.collection-select{display:flex;align-items:center;gap:12px;padding:16px 20px;border-top:1px solid var(--separator)}.collection-select label{color:var(--secondary);font-size:var(--text-sm)}.collection-select select{min-width:220px}.columns-table{overflow-x:auto;border-top:1px solid var(--separator)}.column-head,.column-row{display:grid;grid-template-columns:1.2fr 1fr .8fr 1fr .8fr 42px;align-items:center;gap:10px;min-width:760px;padding:12px 20px}.column-head{color:var(--secondary);font-size:11px;text-transform:uppercase}.column-row{border-top:1px solid var(--separator)}.column-row input,.column-row select{min-width:0;padding:8px 9px}.check{display:inline-flex;align-items:center;gap:6px;color:var(--secondary);font-size:11px}.notice.error{color:var(--danger)}.notice.success{color:var(--success)}
+ @media(max-width:880px){.schema-grid{grid-template-columns:1fr}.code-editor,textarea{min-height:360px}.builder-header{align-items:stretch;flex-direction:column}.run-button{justify-content:center}}
 </style>
