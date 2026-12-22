@@ -380,6 +380,57 @@ func (m *Manager) executionContext(vm *goja.Runtime, ctx context.Context, sessio
 		records.Set(method, host("records."+method))
 	}
 	obj.Set("records", records)
+	// db is the fluent query surface for custom JavaScript routes. It delegates
+	// to the same permission-aware records pipeline used by generated APIs.
+	queryAPI := vm.NewObject()
+	queryAPI.Set("from", func(call goja.FunctionCall) goja.Value {
+		table := call.Argument(0).String()
+		if table == "" { panic(vm.NewTypeError("db.from requires a collection name")) }
+		options := map[string]any{}
+		builder := vm.NewObject()
+		builder.Set("select", func(inner goja.FunctionCall) goja.Value {
+			var fields []string
+			if err := decode(inner.Argument(0), &fields); err != nil || len(fields) == 0 { panic(vm.NewTypeError("select requires a non-empty field array")) }
+			options["select"] = fields
+			return builder
+		})
+		builder.Set("expand", func(inner goja.FunctionCall) goja.Value {
+			var relations []string
+			if _, ok := inner.Argument(0).Export().(string); ok {
+				relations = []string{inner.Argument(0).String()}
+			} else if err := decode(inner.Argument(0), &relations); err != nil || len(relations) == 0 { panic(vm.NewTypeError("expand requires a relation name or array")) }
+			options["expand"] = relations
+			return builder
+		})
+		builder.Set("where", func(inner goja.FunctionCall) goja.Value {
+			field, operator := inner.Argument(0).String(), inner.Argument(1).String()
+			if field == "" || operator == "" { panic(vm.NewTypeError("where requires a field and operator")) }
+			filter, _ := options["filter"].(map[string]any)
+			if filter == nil { filter = map[string]any{} }
+			filter[field] = map[string]any{operator: inner.Argument(2).Export()}
+			options["filter"] = filter
+			return builder
+		})
+		builder.Set("orderBy", func(inner goja.FunctionCall) goja.Value {
+			field := inner.Argument(0).String()
+			if field == "" { panic(vm.NewTypeError("orderBy requires a field")) }
+			if strings.ToLower(inner.Argument(1).String()) == "desc" { field = "-" + field }
+			options["sort"] = appendStringOption(options["sort"], field)
+			return builder
+		})
+		builder.Set("paginate", func(inner goja.FunctionCall) goja.Value {
+			var page map[string]any
+			if !goja.IsUndefined(inner.Argument(0)) && !goja.IsNull(inner.Argument(0)) {
+				if err := decode(inner.Argument(0), &page); err != nil { panic(vm.NewTypeError("invalid pagination options")) }
+				for key, value := range page {
+					if key == "limit" { options["perPage"] = value } else { options[key] = value }
+				}
+			}
+			return host("records.listPage")(goja.FunctionCall{Arguments: []goja.Value{vm.ToValue(table), jsonValue(vm, options)}})
+		})
+		return builder
+	})
+	obj.Set("db", queryAPI)
 	store := vm.NewObject()
 	for _, method := range []string{"get", "list", "signedUrl"} {
 		store.Set(method, host("storage."+method))
@@ -447,6 +498,13 @@ func (m *Manager) executionContext(vm *goja.Runtime, ctx context.Context, sessio
 	request.Set("json", host("request.json"))
 	obj.Set("request", request)
 	return obj
+}
+
+func appendStringOption(existing any, value string) []string {
+	if values, ok := existing.([]string); ok {
+		return append(values, value)
+	}
+	return []string{value}
 }
 func (m *Manager) serve(d *definition, w http.ResponseWriter, r *http.Request) {
 	target, _, err := m.host.Authorize(r, d.access)

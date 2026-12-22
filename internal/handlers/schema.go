@@ -6,6 +6,65 @@ import (
 	"net/http"
 )
 
+// These endpoints are mounted on the authenticated schema router. They accept
+// a schema plan, never arbitrary SQL, and reuse the regular diff/apply engine.
+func aiSchemaPlan(w http.ResponseWriter, r *http.Request) {
+	var schema db.Schema
+	if !httpx.ReadJSON(w, r, &schema) {
+		return
+	}
+	if schema.Version == 0 {
+		schema.Version = 1
+	}
+	plan, err := db.DiffSchema(schema)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, plan)
+}
+
+func aiSchemaValidate(w http.ResponseWriter, r *http.Request) {
+	var schema db.Schema
+	if !httpx.ReadJSON(w, r, &schema) {
+		return
+	}
+	if schema.Version == 0 {
+		schema.Version = 1
+	}
+	plan, err := db.DiffSchema(schema)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, map[string]any{
+		"valid":       true,
+		"current_hash": plan.CurrentHash,
+		"warnings":    plan.Warnings,
+	})
+}
+
+func aiSchemaApply(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Schema           db.Schema `json:"schema"`
+		CurrentHash      string    `json:"current_hash"`
+		AllowDestructive bool `json:"allow_destructive"`
+	}
+	if !httpx.ReadJSON(w, r, &request) {
+		return
+	}
+	if request.Schema.Version == 0 {
+		request.Schema.Version = 1
+	}
+	plan, keys, err := db.ApplySchema(request.Schema, request.CurrentHash, request.AllowDestructive)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	removeStoredFiles(r, keys)
+	httpx.WriteJSON(w, 200, plan)
+}
+
 func RenameTableHandler(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Name string `json:"name"`

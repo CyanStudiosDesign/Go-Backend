@@ -186,6 +186,21 @@ export const api = {
 	saveProjectSettings: (settings: import('./types').ProjectSettings) =>
 		request('/admin/settings', { method: 'PUT', body: JSON.stringify(settings) }),
 	projectLogs: () => request<Record<string, unknown>[]>('/admin/logs'),
+	schemaPlan: (schema: unknown) =>
+		request<{ current_hash: string; changes: string[]; destructive: boolean; warnings: string[] }>(
+			'/tables/schema/plan',
+			{ method: 'POST', body: JSON.stringify(schema) }
+		),
+	schemaValidate: (schema: unknown) =>
+		request<{ valid: boolean; current_hash: string; warnings: string[] }>('/tables/schema/validate', {
+			method: 'POST',
+			body: JSON.stringify(schema)
+		}),
+	schemaApply: (schema: unknown, currentHash: string, allowDestructive: boolean) =>
+		request<{ changes: string[]; destructive: boolean; warnings: string[] }>('/tables/schema/apply-ai', {
+			method: 'POST',
+			body: JSON.stringify({ schema, current_hash: currentHash, allow_destructive: allowDestructive })
+		}),
 	managedFiles: (page = 1, q = '', collection = '') =>
 		request<import('./types').FilePage>(
 			`/admin/files?${new URLSearchParams({ page: String(page), q, collection })}`
@@ -248,6 +263,16 @@ export const api = {
 			body: JSON.stringify({ confirm: true })
 		}),
 	getAuthSessions: () => request<AuthSession[]>('/auth/sessions'),
+
+	// Legacy collection-scoped authentication remains callable for existing
+	// projects, but new configuration lives under the project Authentication area.
+	getAuthStatus: (table: string) =>
+		request<{ identity_column: string }>(`/tables/${encodeURIComponent(table)}/auth`),
+	enableAuth: (table: string, identityColumn: string) =>
+		request<{ message: string; identity_column: string }>(
+			`/tables/${encodeURIComponent(table)}/auth`,
+			{ method: 'POST', body: JSON.stringify({ identity_column: identityColumn }) }
+		),
 
 	getRules: (table: string) =>
 		request<CollectionRule[]>(`/tables/${encodeURIComponent(table)}/rules`),

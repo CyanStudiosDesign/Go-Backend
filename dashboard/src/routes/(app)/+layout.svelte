@@ -48,7 +48,8 @@
 		{ href: '/automations', label: 'Automations', icon: 'activity' },
 		{ href: '/audit', label: 'Audit history', icon: 'document' },
 		{ href: '/sql', label: 'SQL Editor', icon: 'code' },
-		{ href: '/api-explorer', label: 'API Explorer', icon: 'code' }
+		{ href: '/api-explorer', label: 'API Explorer', icon: 'code' },
+		{ href: '/schema', label: 'Schema Builder', icon: 'database' }
 	];
 	const systemNavigation = [
 		{ href: '/logs', label: 'Error Logs', icon: 'activity' },

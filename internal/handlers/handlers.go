@@ -540,6 +540,9 @@ func handleError(
 func SchemaRoutes(mux *http.ServeMux) {
 	advancedSchemaRoutes(mux)
 	platformSchemaRoutes(mux)
+	mux.HandleFunc("POST /tables/schema/plan", aiSchemaPlan)
+	mux.HandleFunc("POST /tables/schema/validate", aiSchemaValidate)
+	mux.HandleFunc("POST /tables/schema/apply-ai", aiSchemaApply)
 	mux.HandleFunc("GET /tables/{name}/fields", GetFieldPermissionsHandler)
 	mux.HandleFunc("PUT /tables/{name}/fields/{column}", SetFieldPermissionHandler)
 	mux.HandleFunc("GET /tables", GetTablesHandler)
