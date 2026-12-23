@@ -286,9 +286,13 @@ func GetColumns(tableName string) ([]Column, error) {
 		if err = rows.Scan(&column.Name, &column.Type, &column.Required, &def, &column.Unique); err != nil {
 			return nil, err
 		}
-		if def.Valid && column.Name != "id" {
+		if def.Valid {
 			value := def.String
-			column.Default = &value
+			if column.Name == "id" && strings.Contains(strings.ToLower(value), "nextval(") && (column.Type == "integer" || column.Type == "bigint" || column.Type == "smallint") {
+				column.Generated = "identity"
+			} else {
+				column.Default = &value
+			}
 		}
 		columns = append(columns, column)
 	}

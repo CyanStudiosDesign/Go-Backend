@@ -76,9 +76,6 @@ func exportSchema() (Schema, error) {
 		}
 		filtered := []Column{}
 		for _, column := range c.Columns {
-			if column.Name == "id" && canonicalType(column.Type) == "INTEGER" && len(c.PrimaryKey) == 1 && c.PrimaryKey[0] == "id" {
-				continue
-			}
 			column.Type = canonicalType(column.Type)
 			column.Unique = false
 			filtered = append(filtered, column)
