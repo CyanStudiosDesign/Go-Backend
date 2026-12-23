@@ -63,7 +63,6 @@
 		indexes = idx;
 		constraints = cons;
 		edits = cols
-			.filter((c) => c.name !== 'id')
 			.map((c) => {
 				const p = fields.find((p) => p.column === c.name);
 				return {
@@ -134,8 +133,9 @@
 			/><button disabled={busy || name === current} onclick={rename}>Rename collection</button>
 		</div>
 		<p class="text-xs text-gray-500">
-			id is immutable. Defaults accept SQL literals ('draft', 0, true), now(), CURRENT_DATE, or
-			gen_random_uuid(). Blank removes the default.
+			Generated id is shown for clarity; its internal locator cannot be changed on an existing table.
+			Other columns support the full PostgreSQL type list. Defaults accept SQL literals ('draft', 0,
+			true), now(), CURRENT_DATE, or gen_random_uuid().
 		</p>
 		<div class="editor-tabs" role="group" aria-label="Collection settings section">
 			<button
@@ -161,12 +161,12 @@
 							aria-label="Column name"
 							bind:value={c.name}
 							class="min-w-0 flex-1 rounded border p-2 text-sm"
-						/><ColumnTypeSelect bind:value={c.type} /><button
-							disabled={busy}
+						/><ColumnTypeSelect bind:value={c.type} disabled={c.original === 'id'} /><button
+							disabled={busy || c.original === 'id'}
 							onclick={() => saveColumn(c)}>Save column</button
 						><button
 							class="text-red-600"
-							disabled={busy}
+							disabled={busy || c.original === 'id'}
 							onclick={() =>
 								(confirmation = {
 									title: `Delete column ${c.original}?`,

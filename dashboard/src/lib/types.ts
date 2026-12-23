@@ -85,20 +85,33 @@ export type CollectionRuleKind = 'public' | 'authenticated' | 'owner' | 'admin';
 // allowedTypes), plus VARCHAR/NUMERIC which take a size/precision argument.
 export const FIXED_COLUMN_TYPES = [
 	'FILE',
+	'SMALLINT',
 	'TEXT',
 	'INTEGER',
 	'BIGINT',
+	'NUMERIC',
 	'BOOLEAN',
 	'DATE',
+	'TIME',
 	'TIMESTAMP',
 	'TIMESTAMPTZ',
 	'REAL',
 	'DOUBLE PRECISION',
+	'JSON',
 	'JSONB',
-	'UUID'
+	'BYTEA',
+	'INET',
+	'CIDR',
+	'MACADDR',
+	'MONEY',
+	'UUID',
+	'TEXT[]',
+	'UUID[]',
+	'INTEGER[]',
+	'JSONB[]'
 ] as const;
 
-export const SIZED_COLUMN_TYPES = ['VARCHAR', 'NUMERIC'] as const;
+export const SIZED_COLUMN_TYPES = ['VARCHAR', 'CHAR'] as const;
 export const COLLECTION_OPERATIONS: CollectionOperation[] = ['create', 'read', 'update', 'delete'];
 export const COLLECTION_RULE_KINDS: CollectionRuleKind[] = [
 	'public',
