@@ -99,6 +99,35 @@ func DeveloperTools(mux *http.ServeMux, admin *auth.Service) {
 		db.AfterCommit(state.events)
 		httpx.WriteJSON(w, 201, map[string]int{"imported": len(values)})
 	})
+	handle("POST /admin/collections/{collection}/json", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
+		var request struct {
+			Mode     string           `json:"mode"`
+			Conflict []string         `json:"conflict"`
+			Records  []map[string]any `json:"records"`
+		}
+		if !httpx.ReadJSON(w, r, &request) { return }
+		if len(request.Records) == 0 || len(request.Records) > 5000 { httpx.WriteError(w, 400, "records must contain between 1 and 5000 items"); return }
+		if request.Mode == "" { request.Mode = "insert" }
+		if request.Mode != "insert" && request.Mode != "upsert" { httpx.WriteError(w, 400, "mode must be insert or upsert"); return }
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second); defer cancel(); r = r.WithContext(ctx)
+		tx, err := db.BeginRecords(ctx); if err != nil { handleError(w, err); return }; defer tx.Rollback()
+		state := &mutation{limit: 5000}; imported := 0; updated := 0
+		for _, values := range request.Records {
+			operation, id := "create", 0
+			if request.Mode == "upsert" {
+				if len(request.Conflict) == 0 { handleError(w, fmt.Errorf("%w: conflict columns are required for upsert", db.ErrInvalid)); return }
+				if err = db.UniqueConflict(r.PathValue("collection"), request.Conflict); err != nil { handleError(w, err); return }
+				id, err = db.LockConflict(ctx, tx, r.PathValue("collection"), request.Conflict, values)
+				if err != nil { handleError(w, err); return }
+				if id > 0 { operation = "update" }
+			}
+			if _, err = state.apply(tx, r, operation, id, values, 0); err != nil { handleError(w, err); return }
+			if operation == "update" { updated++ } else { imported++ }
+		}
+		if err = tx.Commit(); err != nil { handleError(w, err); return }; db.AfterCommit(state.events)
+		httpx.WriteJSON(w, 201, map[string]int{"imported": imported, "updated": updated})
+	})
 	handle("GET /admin/collections/{collection}/csv", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()

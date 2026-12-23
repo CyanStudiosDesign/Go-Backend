@@ -76,10 +76,7 @@ func exportSchema() (Schema, error) {
 		}
 		filtered := []Column{}
 		for _, column := range c.Columns {
-			if column.Name == "id" {
-				if canonicalType(column.Type) != "INTEGER" {
-					s.Warnings = append(s.Warnings, table+": unsupported generated primary key")
-				}
+			if column.Name == "id" && canonicalType(column.Type) == "INTEGER" && len(c.PrimaryKey) == 1 && c.PrimaryKey[0] == "id" {
 				continue
 			}
 			column.Type = canonicalType(column.Type)
@@ -174,7 +171,7 @@ func validateSchema(s Schema) error {
 		if _, ok := tables[c.Name]; ok {
 			return ErrInvalid
 		}
-		seen := map[string]bool{"id": true}
+		seen := map[string]bool{}
 		if len(c.Columns) > 200 {
 			return ErrInvalid
 		}
@@ -481,15 +478,19 @@ func ApplySchema(target Schema, expectedHash string, allowDestructive bool) (Sch
 	for _, c := range target.Collections {
 		previous, exists := old[c.Name]
 		if !exists {
-			parts := []string{"id SERIAL PRIMARY KEY"}
-			seen := map[string]bool{"id": true}
+			parts := []string{}
+			seen := map[string]bool{}
+			hasID := false
 			for _, column := range c.Columns {
+				if column.Name == "id" { hasID = true }
 				definition, e := columnDefinition(column, seen)
 				if e != nil {
 					return plan, nil, e
 				}
 				parts = append(parts, definition)
 			}
+			if !hasID { parts = append([]string{"id SERIAL UNIQUE"}, parts...) }
+			if len(c.PrimaryKey) > 0 { parts = append(parts, "PRIMARY KEY ("+mustIdentifiers(c.PrimaryKey)+")") } else { parts = append(parts, "PRIMARY KEY (id)") }
 			if err = exec("CREATE TABLE " + tableSQL(c.Name) + " (" + strings.Join(parts, ",") + ")"); err != nil {
 				return plan, nil, err
 			}

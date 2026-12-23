@@ -7,6 +7,7 @@
 	import RecordFormModal from '$lib/components/RecordFormModal.svelte';
 	import ColumnsModal from '$lib/components/ColumnsModal.svelte';
 	import CSVModal from '$lib/components/CSVModal.svelte';
+	import JSONModal from '$lib/components/JSONModal.svelte';
 	import ApiPreviewModal from '$lib/components/ApiPreviewModal.svelte';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import PermissionsModal from '$lib/components/PermissionsModal.svelte';
@@ -40,6 +41,7 @@
 	let columnsVersion = $state(0);
 
 	let showCSV = $state(false);
+	let showJSON = $state(false);
 	let showFilters = $state(false);
 	let showColumnsModal = $state(false);
 	let showApiPreview = $state(false);
@@ -134,7 +136,7 @@
 			><Icon name="lock" class="h-4 w-4" />Permissions</button
 		><button onclick={() => (showApiPreview = true)}
 			><Icon name="code" class="h-4 w-4" />API Preview</button
-		><button class="btn" onclick={() => (showCSV = true)}>Import / export CSV</button><button
+		><button class="btn" onclick={() => (showCSV = true)}>Import / export CSV</button><button class="btn" onclick={() => (showJSON = true)}>Import JSON</button><button
 			class="icon-button refresh-button"
 			onclick={load}
 			aria-label="Refresh records"
@@ -361,6 +363,7 @@
 {/if}
 
 {#if showCSV}<CSVModal collection={name} onclose={() => (showCSV = false)} onimported={load} />{/if}
+{#if showJSON}<JSONModal collection={name} onclose={() => (showJSON = false)} onimported={load} />{/if}
 {#if showApiPreview}
 	<ApiPreviewModal collection={name} {columns} onclose={() => (showApiPreview = false)} />
 {/if}

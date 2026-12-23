@@ -113,6 +113,11 @@ export const api = {
 			headers: { 'Content-Type': 'text/csv' },
 			body: csv
 		}),
+	importJSON: (collection: string, records: unknown[], mode: 'insert' | 'upsert' = 'insert', conflict: string[] = []) =>
+		request<{ imported: number }>(`/admin/collections/${encodeURIComponent(collection)}/json`, {
+			method: 'POST',
+			body: JSON.stringify({ records, mode, conflict })
+		}),
 	csvURL: (collection: string, raw = false) =>
 		`${API_BASE}/admin/collections/${encodeURIComponent(collection)}/csv${raw ? '?raw=true' : ''}`,
 	jobHandlers: () => request<string[]>('/admin/job-handlers'),

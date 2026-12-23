@@ -1,15 +1,17 @@
 <script lang="ts">
  import { api } from '$lib/api';
  import Icon from '$lib/components/Icon.svelte';
- type Column={name:string;type:string;required?:boolean;default?:string;unique?:boolean}; type Collection={name:string;columns?:Column[]}; type Schema={version?:number;collections?:Collection[];roles?:unknown[]}; type Plan={current_hash:string;changes:string[];destructive:boolean;warnings:string[]};
+ type Column={name:string;type:string;required?:boolean;default?:string;unique?:boolean;generated?:string}; type Collection={name:string;columns?:Column[];primary_key?:string[]}; type Schema={version?:number;collections?:Collection[];roles?:unknown[]}; type Plan={current_hash:string;changes:string[];destructive:boolean;warnings:string[]};
  let source=$state(`{\n  "version": 1,\n  "collections": [],\n  "roles": []\n}`), model=$state<Schema|null>(null), selected=$state(''), plan=$state<Plan|null>(null), error=$state(''), message=$state(''), busy=$state(false), allowDestructive=$state(false);
  let lines=$derived(source.split('\n').length), active=$derived(model?.collections?.find((c)=>c.name===selected));
+ const postgresTypes=['SMALLINT','INTEGER','BIGINT','NUMERIC','REAL','DOUBLE PRECISION','BOOLEAN','TEXT','VARCHAR','CHAR','DATE','TIME','TIMESTAMP','TIMESTAMPTZ','UUID','JSON','JSONB','BYTEA','INET','CIDR','MACADDR','MONEY','TEXT[]','UUID[]','INTEGER[]','JSONB[]','FILE'];
  function parse():Schema { try { const value=JSON.parse(source); if(!value||typeof value!=='object') throw Error('Schema must be a JSON object.'); return value; } catch(e) { throw Error(e instanceof Error?e.message:'Invalid JSON schema.'); } }
  function groups(changes:string[]) { const result=new Map<string,string[]>(); for(const change of changes){const name=change.split(' ')[2]?.split('.')[0]??'Schema'; result.set(name,[...(result.get(name)??[]),change]);} return [...result.entries()]; }
  function sync(){ source=JSON.stringify(model,null,2); }
  function addColumn(){if(!active)return;active.columns??=[];active.columns.push({name:'new_column',type:'TEXT'});model={...model!};sync();}
  function update(i:number,key:keyof Column,event:Event){if(!active?.columns)return;const el=event.currentTarget as HTMLInputElement|HTMLSelectElement;const c=active.columns[i];if(key==='required'||key==='unique')c[key]=(el as HTMLInputElement).checked;else if(el.value)c[key]=el.value;else delete c[key];model={...model!};sync();}
  function remove(i:number){if(!active?.columns)return;active.columns.splice(i,1);model={...model!};sync();}
+ function setPrimaryKey(event:Event){if(!active)return;const value=(event.currentTarget as HTMLInputElement).value;active.primary_key=value.split(',').map((v)=>v.trim()).filter(Boolean);model={...model!};sync();}
  async function run(){busy=true;error='';message='';try{const value=parse();model=value;selected=selected||value.collections?.[0]?.name||'';plan=await api.schemaPlan(value);message='Schema checked. Review the plan before applying it.';}catch(e){plan=null;error=e instanceof Error?e.message:'Schema validation failed.';}finally{busy=false;}}
  async function apply(){if(!plan)return;busy=true;error='';message='';try{plan={...plan,...await api.schemaApply(parse(),plan.current_hash,allowDestructive)};message='Schema applied successfully.';}catch(e){error=e instanceof Error?e.message:'Schema apply failed.';}finally{busy=false;}}
 </script>
